@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	hookassets "github.com/dsifry/metareview"
+	"github.com/dsifry/metareview/internal/emptydir"
 	"github.com/dsifry/metareview/internal/gitpolicy"
 )
 
@@ -203,7 +204,9 @@ func releaseHookDir(dir, common string, git GitRunner) {
 	for name := range gitHookScripts {
 		_ = os.Remove(filepath.Join(dir, name))
 	}
-	_ = os.Remove(dir) // only succeeds when empty
+	// Only an empty, real dir goes: a git-hooks or .metareview linked in from elsewhere keeps its link (os.Remove
+	// would unlink it whatever it points at), and a dir reached through such a link is left where it is.
+	emptydir.Prune(filepath.Dir(filepath.Dir(dir)), filepath.Join(".metareview", "git-hooks"))
 }
 
 // foreignHooksIn lists the files in a metareview hook dir that are not its own scripts: hooks a user or another tool
