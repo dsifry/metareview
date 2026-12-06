@@ -316,3 +316,44 @@ func TestGateOutputs(t *testing.T) {
 		}
 	}
 }
+
+// A dangling symlink at an output path (say runs.jsonl linked into a records repository whose file is not
+// there yet) stats as absent, but it is not absent: Restore used to remove it as a path the run created, and
+// the link was lost. It is put back as Take found it — the link kept, still dangling — whatever the run did.
+func TestRestoreKeepsADanglingSymlink(t *testing.T) {
+	cases := map[string]func(t *testing.T, link, target string){
+		"untouched": func(t *testing.T, link, target string) {},
+		"written through": func(t *testing.T, link, target string) {
+			write(t, target, "run output", 0o644)
+		},
+		"replaced": func(t *testing.T, link, target string) {
+			tmp := link + ".new"
+			write(t, tmp, "run output", 0o644)
+			if err := os.Rename(tmp, link); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, run := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			target := filepath.Join(dir, "elsewhere", "runs.jsonl")
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(dir, "runs.jsonl")
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			set := Take(link)
+			run(t, link, target)
+			set.Restore()
+			if got, err := os.Readlink(link); err != nil || got != target {
+				t.Fatalf("the dangling link must be put back: %q %v", got, err)
+			}
+			if _, err := os.Lstat(target); !os.IsNotExist(err) {
+				t.Fatalf("the file the run created through the link must be removed: %v", err)
+			}
+		})
+	}
+}

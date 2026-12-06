@@ -13,13 +13,14 @@ import (
 // snapshot is one path's state before the run wrote it. For a symlinked path, link is the link's own text
 // and target the file it resolves to: the restore puts the target's content back and the link itself.
 type snapshot struct {
-	existed bool
-	unknown bool // Take could not read the path: Restore leaves it alone
-	isDir   bool
-	content []byte
-	mode    os.FileMode
-	target  string
-	link    string
+	existed  bool
+	unknown  bool // Take could not read the path: Restore leaves it alone
+	dangling bool // a symlink to nothing: os.Stat calls it absent, but removing it would lose the link
+	isDir    bool
+	content  []byte
+	mode     os.FileMode
+	target   string
+	link     string
 }
 
 // Set is the pre-run state of a gate run's output paths.
@@ -41,6 +42,9 @@ func Take(paths ...string) *Set {
 func take(path string) snapshot {
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
+		if link, err := os.Readlink(path); err == nil {
+			return snapshot{dangling: true, link: link}
+		}
 		return snapshot{}
 	}
 	if err != nil {
@@ -76,7 +80,8 @@ func GateOutputs(contextPack, reviewLog, runs, ledger, findingsIndex string) *Se
 // never half of either. A symlinked path the run wrote through gets its target's content back; one the run
 // replaced with a regular file (the gates' write-temp-then-rename writers do) gets the link back. Where the
 // directory refuses the temp file (read-only, full), the old in-place write is the fallback, so a restore the
-// truncating writer could make still happens. A path the run created is removed; one whose state Take could not read is left alone. Restore is best
+// truncating writer could make still happens. A path the run created is removed; a dangling symlink is not one
+// (only a file the run created through it is); one whose state Take could not read is left alone. Restore is best
 // effort: it runs on a path that is already failing, and each path is restored independently.
 func (s *Set) Restore() {
 	for path, snap := range s.files {
@@ -88,6 +93,12 @@ func (s *Set) Restore() {
 			// The run replaced the link with a file of its own: put the link back, and leave its target —
 			// which the run never wrote, and another writer may have — alone.
 			_ = relink(path, snap.link)
+		case snap.dangling:
+			// Still the link, which pointed at nothing: a file the run created through it is removed, and the
+			// link kept. Removing the path, as for one the run created, would unlink the link itself.
+			if target, err := evalSymlinks(path); err == nil {
+				_ = os.Remove(target)
+			}
 		case snap.existed:
 			_ = os.MkdirAll(filepath.Dir(snap.target), 0o755)
 			if replace(snap.target, snap.content, snap.mode) != nil {
