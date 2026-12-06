@@ -14,8 +14,9 @@ import (
 // and target the file it resolves to: the restore puts the target's content back and the link itself.
 type snapshot struct {
 	existed  bool
-	unknown  bool // Take could not read the path: Restore leaves it alone
-	dangling bool // a symlink to nothing: os.Stat calls it absent, but removing it would lose the link
+	unknown  bool   // Take could not read the path: Restore leaves it alone
+	dangling bool   // a symlink to nothing: os.Stat calls it absent, but removing it would lose the link
+	dest     string // for a dangling link, where a file written through it would land ("" when unnameable)
 	isDir    bool
 	content  []byte
 	mode     os.FileMode
@@ -43,7 +44,7 @@ func take(path string) snapshot {
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		if link, err := os.Readlink(path); err == nil {
-			return snapshot{dangling: true, link: link}
+			return snapshot{dangling: true, link: link, dest: danglingDest(path)}
 		}
 		return snapshot{}
 	}
@@ -95,8 +96,10 @@ func (s *Set) Restore() {
 			_ = relink(path, snap.link)
 		case snap.dangling:
 			// Still the link, which pointed at nothing: a file the run created through it is removed, and the
-			// link kept. Removing the path, as for one the run created, would unlink the link itself.
-			if target, err := evalSymlinks(path); err == nil {
+			// link kept. Removing the path, as for one the run created, would unlink the link itself. Only a
+			// regular file at the destination pinned at Take goes: a chain retargeted since (another process
+			// relinking an intermediate link) may now reach a file that predates the run.
+			if target, err := evalSymlinks(path); err == nil && snap.dest != "" && target == snap.dest && isRegular(target) {
 				_ = os.Remove(target)
 			}
 		case snap.existed:
@@ -122,7 +125,42 @@ var (
 	writeInPlace = os.WriteFile
 	evalSymlinks = filepath.EvalSymlinks
 	symlink      = os.Symlink
+	mkdirTemp    = os.MkdirTemp
 )
+
+// maxLinkHops bounds the chain danglingDest follows (Linux's own limit is 40); a var so a test can reach it.
+var maxLinkHops = 40
+
+// danglingDest is where a file written through the dangling link at path would land: the link chain followed,
+// each hop's directory resolved, to its first missing name. "" when it cannot be named — a missing directory on
+// the way (nothing can be written through it), a path that is not a link, or a chain past maxLinkHops.
+func danglingDest(path string) string {
+	p := path
+	for range maxLinkHops {
+		dir, err := evalSymlinks(filepath.Dir(p))
+		if err != nil {
+			return ""
+		}
+		p = filepath.Join(dir, filepath.Base(p))
+		link, err := os.Readlink(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			return p
+		}
+		if err != nil {
+			return ""
+		}
+		if !filepath.IsAbs(link) {
+			link = filepath.Join(dir, link)
+		}
+		p = link
+	}
+	return ""
+}
+
+func isRegular(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular()
+}
 
 // stillLinked reports whether path is still the symlink to link.
 func stillLinked(path, link string) bool {
@@ -130,18 +168,20 @@ func stillLinked(path, link string) bool {
 	return err == nil && current == link
 }
 
-// relink makes path the symlink to link again: a temp link beside it, renamed over it.
+// relink makes path the symlink to link again: a temp link beside it, renamed over it. The temp link is made in
+// a staging directory created exclusively for this call, so it never removes a file of the same name, and two
+// restores never share one; the staging directory is removed on every path.
 func relink(path, link string) error {
-	tmp := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".link-tmp")
-	_ = os.Remove(tmp)
+	stage, err := mkdirTemp(filepath.Dir(path), "."+filepath.Base(path)+".link-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(stage) }()
+	tmp := filepath.Join(stage, "link")
 	if err := symlink(link, tmp); err != nil {
 		return err
 	}
-	if err := rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return rename(tmp, path)
 }
 
 // replace writes content to a uniquely named temp file beside path (one filesystem, so the rename is
