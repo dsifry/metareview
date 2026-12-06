@@ -198,15 +198,20 @@ func releaseHookDir(dir, common string, git GitRunner) {
 	if filepath.Base(filepath.Dir(dir)) != ".metareview" || !isPreviousHookDir(dir) {
 		return
 	}
-	if owner, err := commonDir(filepath.Dir(filepath.Dir(dir)), git); err != nil || owner != common {
+	checkout, rel := filepath.Dir(filepath.Dir(dir)), filepath.Join(".metareview", "git-hooks")
+	if owner, err := commonDir(checkout, git); err != nil || owner != common {
+		return
+	}
+	// A git-hooks or .metareview linked in from elsewhere is left entirely alone, like a user-level dir: the
+	// common-dir check above vouches for this checkout, not for whatever the link points at, which may be another
+	// repository's live gate. os.Remove would also unlink the link itself, whatever it points at.
+	if !emptydir.RealDir(checkout, rel) {
 		return
 	}
 	for name := range gitHookScripts {
 		_ = os.Remove(filepath.Join(dir, name))
 	}
-	// Only an empty, real dir goes: a git-hooks or .metareview linked in from elsewhere keeps its link (os.Remove
-	// would unlink it whatever it points at), and a dir reached through such a link is left where it is.
-	emptydir.Prune(filepath.Dir(filepath.Dir(dir)), filepath.Join(".metareview", "git-hooks"))
+	emptydir.Prune(checkout, rel) // only once empty
 }
 
 // foreignHooksIn lists the files in a metareview hook dir that are not its own scripts: hooks a user or another tool

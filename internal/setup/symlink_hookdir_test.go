@@ -8,7 +8,9 @@ import (
 
 // Migrating a pre-#173 per-checkout install takes metareview's scripts out of <checkout>/.metareview/git-hooks
 // and then removes the dir once empty. os.Remove unlinks a symlink whatever it points at, so a hook dir linked
-// in from elsewhere lost its link. The link survives; only the scripts are taken out.
+// in from elsewhere lost its link. And the scripts were taken out through the link, so another repository that
+// gates its pushes from that dir silently lost its gate (Codex review). A linked hook dir is left entirely alone:
+// the link and every script behind it survive, as for a shared user-level dir.
 func TestMigrationKeepsASymlinkedPerCheckoutHookDir(t *testing.T) {
 	isolateHooksHome(t)
 	root, g := tempRepo(t)
@@ -34,13 +36,13 @@ func TestMigrationKeepsASymlinkedPerCheckoutHookDir(t *testing.T) {
 	if info, err := os.Lstat(old); err != nil || info.Mode()&os.ModeSymlink == 0 {
 		t.Fatalf("the symlinked hook dir must survive the migration: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(elsewhere, "pre-push")); !os.IsNotExist(err) {
-		t.Fatalf("metareview's own scripts are still taken out: %v", err)
+	if _, err := os.Stat(filepath.Join(elsewhere, "pre-push")); err != nil {
+		t.Fatalf("the scripts behind the link may be another repository's gate and must survive: %v", err)
 	}
 }
 
 // A .metareview linked in from elsewhere (the reported project links it into a records repository): the
-// emptied git-hooks dir beneath it belongs to that repository, and is left there.
+// git-hooks dir beneath it, and its scripts, belong to that repository, and are left there.
 func TestMigrationKeepsAHookDirUnderASymlinkedMetareview(t *testing.T) {
 	isolateHooksHome(t)
 	root, g := tempRepo(t)
@@ -63,10 +65,7 @@ func TestMigrationKeepsAHookDirUnderASymlinkedMetareview(t *testing.T) {
 	if info, err := os.Lstat(filepath.Join(root, ".metareview")); err != nil || info.Mode()&os.ModeSymlink == 0 {
 		t.Fatalf("the symlinked .metareview must survive the migration: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(records, "git-hooks", "pre-push")); !os.IsNotExist(err) {
-		t.Fatalf("metareview's own scripts are still taken out: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(records, "git-hooks")); err != nil {
-		t.Fatalf("the emptied dir reached through the link is left alone: %v", err)
+	if _, err := os.Stat(filepath.Join(records, "git-hooks", "pre-push")); err != nil {
+		t.Fatalf("the scripts reached through the link must survive: %v", err)
 	}
 }
