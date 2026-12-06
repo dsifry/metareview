@@ -14,9 +14,8 @@ import (
 // and target the file it resolves to: the restore puts the target's content back and the link itself.
 type snapshot struct {
 	existed  bool
-	unknown  bool   // Take could not read the path: Restore leaves it alone
-	dangling bool   // a symlink to nothing: os.Stat calls it absent, but removing it would lose the link
-	dest     string // for a dangling link, where a file written through it would land ("" when unnameable)
+	unknown  bool // Take could not read the path: Restore leaves it alone
+	dangling bool // a symlink to nothing: os.Stat calls it absent, but removing it would lose the link
 	isDir    bool
 	content  []byte
 	mode     os.FileMode
@@ -44,7 +43,7 @@ func take(path string) snapshot {
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		if link, err := os.Readlink(path); err == nil {
-			return snapshot{dangling: true, link: link, dest: danglingDest(path)}
+			return snapshot{dangling: true, link: link}
 		}
 		return snapshot{}
 	}
@@ -81,8 +80,8 @@ func GateOutputs(contextPack, reviewLog, runs, ledger, findingsIndex string) *Se
 // never half of either. A symlinked path the run wrote through gets its target's content back; one the run
 // replaced with a regular file (the gates' write-temp-then-rename writers do) gets the link back. Where the
 // directory refuses the temp file (read-only, full), the old in-place write is the fallback, so a restore the
-// truncating writer could make still happens. A path the run created is removed; a dangling symlink is not one
-// (only a file the run created through it is); one whose state Take could not read is left alone. Restore is best
+// truncating writer could make still happens. A path the run created is removed; a dangling symlink is not one,
+// and it and whatever is behind it are left alone; one whose state Take could not read is left alone. Restore is best
 // effort: it runs on a path that is already failing, and each path is restored independently.
 func (s *Set) Restore() {
 	for path, snap := range s.files {
@@ -95,13 +94,11 @@ func (s *Set) Restore() {
 			// which the run never wrote, and another writer may have — alone.
 			_ = relink(path, snap.link)
 		case snap.dangling:
-			// Still the link, which pointed at nothing: a file the run created through it is removed, and the
-			// link kept. Removing the path, as for one the run created, would unlink the link itself. Only a
-			// regular file at the destination pinned at Take goes: a chain retargeted since (another process
-			// relinking an intermediate link) may now reach a file that predates the run.
-			if target, err := evalSymlinks(path); err == nil && snap.dest != "" && target == snap.dest && isRegular(target) {
-				_ = os.Remove(target)
-			}
+			// Still the link, which pointed at nothing: it is kept. Removing the path, as for one the run
+			// created, would unlink the link itself. Whatever now sits behind it is left alone too: Restore
+			// cannot tell a file the run wrote through the link from one another writer (a concurrent gate run,
+			// a user tool) created there meanwhile, nor follow a chain someone retargeted since — and that
+			// destination often lies outside the repository. A stray output there is the lesser harm.
 		case snap.existed:
 			_ = os.MkdirAll(filepath.Dir(snap.target), 0o755)
 			if replace(snap.target, snap.content, snap.mode) != nil {
@@ -127,40 +124,6 @@ var (
 	symlink      = os.Symlink
 	mkdirTemp    = os.MkdirTemp
 )
-
-// maxLinkHops bounds the chain danglingDest follows (Linux's own limit is 40); a var so a test can reach it.
-var maxLinkHops = 40
-
-// danglingDest is where a file written through the dangling link at path would land: the link chain followed,
-// each hop's directory resolved, to its first missing name. "" when it cannot be named — a missing directory on
-// the way (nothing can be written through it), a path that is not a link, or a chain past maxLinkHops.
-func danglingDest(path string) string {
-	p := path
-	for range maxLinkHops {
-		dir, err := evalSymlinks(filepath.Dir(p))
-		if err != nil {
-			return ""
-		}
-		p = filepath.Join(dir, filepath.Base(p))
-		link, err := os.Readlink(p)
-		if errors.Is(err, fs.ErrNotExist) {
-			return p
-		}
-		if err != nil {
-			return ""
-		}
-		if !filepath.IsAbs(link) {
-			link = filepath.Join(dir, link)
-		}
-		p = link
-	}
-	return ""
-}
-
-func isRegular(path string) bool {
-	info, err := os.Lstat(path)
-	return err == nil && info.Mode().IsRegular()
-}
 
 // stillLinked reports whether path is still the symlink to link.
 func stillLinked(path, link string) bool {

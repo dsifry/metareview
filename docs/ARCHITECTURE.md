@@ -235,8 +235,8 @@ Enforces review-before-push **in git**, not in a command-string parser (which is
   `ClassifiedMarkdown`, shared by task-done, pr-ready and epic-ready.
 - **Gate rollback** (`internal/rollback`, #152): a failed task-done / pr-ready / epic-ready / learning run puts
   back the files it touched — write-temp-then-rename with the file's own mode, never a truncating write; a
-  symlinked output keeps its link, a dangling one included — and removes what it created, the `FINDINGS.md`
-  render included. The output directories it left empty are taken back by `internal/emptydir.Prune`, which
+  symlinked output keeps its link, a dangling one included (a file written through a dangling link is left: Restore
+  cannot tell it from another writer's) — and removes what it created, the `FINDINGS.md` render included. The output directories it left empty are taken back by `internal/emptydir.Prune`, which
   removes only a real, empty directory reached from the root through real directories: a project may link
   `docs/metareview` (or `docs`, `.metareview`) into another repository, and that link survives. A concurrent
   render removed in that window is re-derived from its writer's ledger at that writer's next render; a render
