@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dsifry/metareview/internal/contextprofile"
+	"github.com/dsifry/metareview/internal/emptydir"
 	"github.com/dsifry/metareview/internal/findings"
 	"github.com/dsifry/metareview/internal/gitcontext"
 	"github.com/dsifry/metareview/internal/knowledge"
@@ -627,15 +628,15 @@ func runChainMarkdown(runID, verdict string, meta reviewMetadata) string {
 	return builder.String()
 }
 
+// removeEmptyDirs takes back the review directories a failed run left empty. A symlinked one (a project that
+// keeps its review records in another repository) is never removed, nor anything reached through it.
 func removeEmptyDirs(root string) {
-	for _, rel := range []string{
+	emptydir.Prune(root,
 		filepath.Join("docs", "metareview", "context"),
 		filepath.Join("docs", "metareview", "reviews"),
 		filepath.Join("docs", "metareview"),
-		filepath.Join("docs"),
-	} {
-		_ = os.Remove(filepath.Join(root, rel))
-	}
+		"docs",
+	)
 }
 
 func markdownList(values []string, empty string) string {

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dsifry/metareview/internal/emptydir"
 	"github.com/dsifry/metareview/internal/findings"
 	"github.com/dsifry/metareview/internal/learnsource"
 	"github.com/dsifry/metareview/internal/markdown"
@@ -252,14 +253,14 @@ func availability(available bool, reason string) string {
 	return "unavailable (" + firstNonEmpty(reason, "unknown") + ")"
 }
 
+// removeEmptyLearningDirs takes back the output directories a failed run left empty. A symlinked one (a project
+// that keeps its review records in another repository) is never removed, nor anything reached through it.
 func removeEmptyLearningDirs(root string) {
-	for _, rel := range []string{
+	emptydir.Prune(root,
 		filepath.Join("docs", "metareview", "learning"),
 		filepath.Join("docs", "metareview"),
-		filepath.Join("docs"),
+		"docs",
 		filepath.Join(".metareview", "knowledge"),
 		filepath.Join(".beads", "knowledge"),
-	} {
-		_ = os.Remove(filepath.Join(root, rel))
-	}
+	)
 }
