@@ -62,7 +62,7 @@ forked from it, `merge-base(HEAD, <branch>)`, and a SHA or revision expression (
 commit. So `review epic-ready --base main`, `fsm --workflow epic-review-loop --base main` and `record-lenses
 --scope epic-ready --base main` agree even after main advances. With no `--base`, and for `last-reviewed`'s fork
 point, the branch is measured from `main`, else `master` — or, for a branch cut from it, from the trunk `git config
-metareview.trunk <branch>` (or `METAREVIEW_TRUNK`) names; a trunk that is not a local branch is an error, never a fallback to main. For a long-lived branch, `--base last-reviewed` (task-done,
+metareview.trunk <branch>` (or `METAREVIEW_TRUNK`) names; a trunk that is not a local branch is an error on the branches it would measure (not on main, master or the trunk itself), never a fallback to main. For a long-lived branch, `--base last-reviewed` (task-done,
 epic-ready, pr-ready, record-lenses) reviews only what is new since the last passing review of that scope; `review
 checkpoint --scope <s>` prints that commit, which is what to pass to `fsm init --base`. epic-ready folds the working tree into its
 reviewed surface, so a dirty tree blocks on `working-tree-unattested` even with a valid marker — commit first.

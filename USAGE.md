@@ -56,8 +56,9 @@ A branch cut from it is then measured from it, where it left the trunk. Everythi
 trunk itself and `main` or `master`, a branch cut from `main` (a hotfix), and a branch the trunk already holds all
 of. Set with `git config`, the git hooks and the Stop gate see it too; the environment variable
 reaches them only if the process running them inherits it, and it applies to every repository that process touches —
-one without that branch then fails closed — so prefer `git config` over exporting it in a shell profile. It must be a local branch: a name that does not exist
-is an error, not a silent fallback to `main`.
+one without that branch then fails closed — so prefer `git config` over exporting it in a shell profile. It must be a local branch: on a branch it would measure, a
+name that does not exist is an error, not a silent fallback to `main` (on `main`, `master` or the trunk itself it is
+never consulted, so check a new setting from a feature branch).
 
 **The result contract (memorize this):**
 

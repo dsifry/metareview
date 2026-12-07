@@ -133,7 +133,8 @@ Usage:
   last passing review of that scope: the head printed by 'review checkpoint'.
   With no --base, and for last-reviewed's fork point, the branch is measured from the trunk it forks from:
   git config metareview.trunk <branch> (or METAREVIEW_TRUNK) names it for branches cut from it, else main or
-  master as before; a trunk that is not a local branch is an error.
+  master as before; a trunk that is not a local branch is an error on the branches it would
+  measure (never on main, master or the trunk itself).
 
 Commands:
   setup --check              Detect repository mode and prerequisites without writing files
@@ -1004,7 +1005,7 @@ func resolveBaseToken(scope, base string) string {
 	}
 	exitOnErr(err)
 	if !forked {
-		_, _ = fmt.Fprintf(stderr, "--base %s: HEAD has no fork point — there is no local %s, or HEAD has no commits of its own past it (a detached trunk tip, a branch already in the trunk) — so no review can be shown to cover the whole branch; pass an explicit --base\n", reviewstate.LastReviewedBase, gitcontext.TrunkLabel(root))
+		_, _ = fmt.Fprintf(stderr, "--base %s: HEAD has no fork point — there is no local %s, or HEAD has no commits of its own past it (a detached main tip, a branch already in main) — so no review can be shown to cover the whole branch; pass an explicit --base\n", reviewstate.LastReviewedBase, gitcontext.TrunkLabel(root))
 		exit(2)
 	}
 	sha, ok, err := reviewstate.Checkpoint(root, scope, head, forkPoint, func(ancestor, descendant string) (bool, error) {

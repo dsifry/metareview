@@ -353,12 +353,15 @@ Enforces review-before-push **in git**, not in a command-string parser (which is
   config metareview.trunk` (set it with `--local`, or per worktree with `extensions.worktreeConfig`; a `--global`
   value applies to every repository and fails closed in each one without that branch), and requires
   `refs/heads/<name>` spelled exactly (`for-each-ref`, so a case-insensitive filesystem cannot pass a mis-cased
-  name). `defaultBase` computes the unconfigured answer through the unchanged main/master loop (`mainBase`) and the
-  trunk's fork point T = `merge-base(HEAD, refs/heads/<trunk>)` (the full ref, so a same-named tag never stands in),
-  and uses T only when it says more: T is not HEAD (a trunk that holds all of HEAD — a branch the trunk was cut from
-  or has merged, or one with no commits past it — would be an empty range), and T is not an ancestor of the fork
-  point from main (a hotfix cut from main after the trunk left it forked from main); main's fork point wins only
-  when it is not HEAD itself (a tag named `main` can make the bare `main` merge-base say HEAD). It never applies when HEAD is
+  name). `defaultBase` computes the unconfigured answer U through the unchanged main/master loop (`mainBase`) and the
+  trunk's fork point T = `merge-base(HEAD, <tip>)`, the tip being the commit the listed branch points at (never a name
+  a same-named tag or a case-variant sibling could stand in for). It uses T only when it is nearer than U on the same
+  line (U an ancestor of T), or when there is no fork point from main at all: T..HEAD is then U..HEAD less the
+  trunk's own commits, a subset — never a range with commits the unconfigured one leaves out (reviews recorded at
+  extra commits would count for the branch). Every other case is U: a hotfix cut from main after the trunk left it, a
+  branch cut from the trunk that has since merged main (T and U unrelated), a HEAD main already holds. T == HEAD (the
+  trunk holds all of HEAD: a branch it was cut from or merged, whose own commits would get an empty range) is never
+  used. It never applies when HEAD is
   on the trunk itself, `main` or `master` — read by `symbolic-ref`, through an in-progress rebase's `head-name`, and
   without regard to case — nor on an unborn HEAD, so the trunk keeps its own fork point from main and main keeps
   its HEAD~1 guard. Every other case is exactly the unconfigured resolution, and HEAD sharing no history with the
