@@ -13,13 +13,14 @@ import (
 // snapshot is one path's state before the run wrote it. For a symlinked path, link is the link's own text
 // and target the file it resolves to: the restore puts the target's content back and the link itself.
 type snapshot struct {
-	existed bool
-	unknown bool // Take could not read the path: Restore leaves it alone
-	isDir   bool
-	content []byte
-	mode    os.FileMode
-	target  string
-	link    string
+	existed  bool
+	unknown  bool // Take could not read the path: Restore leaves it alone
+	dangling bool // a symlink to nothing: os.Stat calls it absent, but removing it would lose the link
+	isDir    bool
+	content  []byte
+	mode     os.FileMode
+	target   string
+	link     string
 }
 
 // Set is the pre-run state of a gate run's output paths.
@@ -41,6 +42,9 @@ func Take(paths ...string) *Set {
 func take(path string) snapshot {
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
+		if link, err := os.Readlink(path); err == nil {
+			return snapshot{dangling: true, link: link}
+		}
 		return snapshot{}
 	}
 	if err != nil {
@@ -76,7 +80,8 @@ func GateOutputs(contextPack, reviewLog, runs, ledger, findingsIndex string) *Se
 // never half of either. A symlinked path the run wrote through gets its target's content back; one the run
 // replaced with a regular file (the gates' write-temp-then-rename writers do) gets the link back. Where the
 // directory refuses the temp file (read-only, full), the old in-place write is the fallback, so a restore the
-// truncating writer could make still happens. A path the run created is removed; one whose state Take could not read is left alone. Restore is best
+// truncating writer could make still happens. A path the run created is removed; a dangling symlink is not one,
+// and it and whatever is behind it are left alone; one whose state Take could not read is left alone. Restore is best
 // effort: it runs on a path that is already failing, and each path is restored independently.
 func (s *Set) Restore() {
 	for path, snap := range s.files {
@@ -88,6 +93,12 @@ func (s *Set) Restore() {
 			// The run replaced the link with a file of its own: put the link back, and leave its target —
 			// which the run never wrote, and another writer may have — alone.
 			_ = relink(path, snap.link)
+		case snap.dangling:
+			// Still the link, which pointed at nothing: it is kept. Removing the path, as for one the run
+			// created, would unlink the link itself. Whatever now sits behind it is left alone too: Restore
+			// cannot tell a file the run wrote through the link from one another writer (a concurrent gate run,
+			// a user tool) created there meanwhile, nor follow a chain someone retargeted since — and that
+			// destination often lies outside the repository. A stray output there is the lesser harm.
 		case snap.existed:
 			_ = os.MkdirAll(filepath.Dir(snap.target), 0o755)
 			if replace(snap.target, snap.content, snap.mode) != nil {
@@ -111,6 +122,7 @@ var (
 	writeInPlace = os.WriteFile
 	evalSymlinks = filepath.EvalSymlinks
 	symlink      = os.Symlink
+	mkdirTemp    = os.MkdirTemp
 )
 
 // stillLinked reports whether path is still the symlink to link.
@@ -119,18 +131,20 @@ func stillLinked(path, link string) bool {
 	return err == nil && current == link
 }
 
-// relink makes path the symlink to link again: a temp link beside it, renamed over it.
+// relink makes path the symlink to link again: a temp link beside it, renamed over it. The temp link is made in
+// a staging directory created exclusively for this call, so it never removes a file of the same name, and two
+// restores never share one; the staging directory is removed on every path.
 func relink(path, link string) error {
-	tmp := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".link-tmp")
-	_ = os.Remove(tmp)
+	stage, err := mkdirTemp(filepath.Dir(path), "."+filepath.Base(path)+".link-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(stage) }()
+	tmp := filepath.Join(stage, "link")
 	if err := symlink(link, tmp); err != nil {
 		return err
 	}
-	if err := rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return rename(tmp, path)
 }
 
 // replace writes content to a uniquely named temp file beside path (one filesystem, so the rename is

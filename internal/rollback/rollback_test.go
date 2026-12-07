@@ -240,11 +240,16 @@ func TestRestorePutsASymlinkedPathBack(t *testing.T) {
 // Relinking fails safe: a failed symlink or rename leaves no temp link behind.
 func TestRelinkFailures(t *testing.T) {
 	boom := errors.New("boom")
-	savedSymlink, savedRename := symlink, rename
-	t.Cleanup(func() { symlink, rename = savedSymlink, savedRename })
+	savedSymlink, savedRename, savedMkdirTemp := symlink, rename, mkdirTemp
+	t.Cleanup(func() { symlink, rename, mkdirTemp = savedSymlink, savedRename, savedMkdirTemp })
 	dir := t.TempDir()
 	path := filepath.Join(dir, "FINDINGS.md")
 	write(t, path, "regular", 0o644)
+	mkdirTemp = func(string, string) (string, error) { return "", boom }
+	if err := relink(path, "target"); !errors.Is(err, boom) {
+		t.Fatalf("staging: %v", err)
+	}
+	mkdirTemp = savedMkdirTemp
 	symlink = func(string, string) error { return boom }
 	if err := relink(path, "target"); !errors.Is(err, boom) {
 		t.Fatalf("symlink: %v", err)
@@ -253,8 +258,8 @@ func TestRelinkFailures(t *testing.T) {
 	if err := relink(path, "target"); !errors.Is(err, boom) {
 		t.Fatalf("rename: %v", err)
 	}
-	if _, err := os.Lstat(filepath.Join(dir, ".FINDINGS.md.link-tmp")); !os.IsNotExist(err) {
-		t.Fatalf("temp link left behind: %v", err)
+	if left, _ := filepath.Glob(filepath.Join(dir, ".FINDINGS.md.link-*")); len(left) != 0 {
+		t.Fatalf("staging left behind: %v", left)
 	}
 	if got := read(t, path); got != "regular" {
 		t.Fatalf("a failed relink must leave the path alone: %q", got)
@@ -314,5 +319,157 @@ func TestGateOutputs(t *testing.T) {
 		if _, err := os.Stat(p(name)); !os.IsNotExist(err) {
 			t.Errorf("%s must be removed: %v", name, err)
 		}
+	}
+}
+
+// A dangling symlink at an output path (say runs.jsonl linked into a records repository whose file is not
+// there yet) stats as absent, but it is not absent: Restore used to remove it as a path the run created, and
+// the link was lost. The link is put back as Take found it, whatever the run did; a file written through it is
+// left where it is, since Restore cannot tell the run's file from one another writer created there meanwhile.
+func TestRestoreKeepsADanglingSymlink(t *testing.T) {
+	cases := map[string]struct {
+		run        func(t *testing.T, link, target string)
+		wantTarget bool
+	}{
+		"untouched":       {func(t *testing.T, link, target string) {}, false},
+		"written through": {func(t *testing.T, link, target string) { write(t, target, "run output", 0o644) }, true},
+		"replaced": {func(t *testing.T, link, target string) {
+			tmp := link + ".new"
+			write(t, tmp, "run output", 0o644)
+			if err := os.Rename(tmp, link); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			target := filepath.Join(dir, "elsewhere", "runs.jsonl")
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(dir, "runs.jsonl")
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			set := Take(link)
+			c.run(t, link, target)
+			set.Restore()
+			if got, err := os.Readlink(link); err != nil || got != target {
+				t.Fatalf("the dangling link must be put back: %q %v", got, err)
+			}
+			if _, err := os.Lstat(target); (err == nil) != c.wantTarget {
+				t.Fatalf("target present = %v, want %v", err == nil, c.wantTarget)
+			}
+		})
+	}
+}
+
+// Review finding c0d9e747b742: Restore removed the regular file at a dangling link's destination without proof
+// that the failing run created it. A file another writer (a concurrent gate run, a user tool) creates through the
+// link between Take and Restore must survive this run's rollback.
+func TestRestoreKeepsAFileAnotherWriterCreatedThroughADanglingLink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "records", "runs.jsonl")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "runs.jsonl")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	set := Take(link)
+	if err := os.WriteFile(target, []byte("another run's record\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	set.Restore()
+	if body, err := os.ReadFile(target); err != nil || string(body) != "another run's record\n" {
+		t.Fatalf("another writer's file must survive the rollback: %q %v", body, err)
+	}
+	if got, err := os.Readlink(link); err != nil || got != target {
+		t.Fatalf("the link must be kept: %q %v", got, err)
+	}
+}
+
+// Codex review: a dangling link's chain can change between Take and Restore. A file that predates the run, which
+// a retargeted intermediate link now reaches, must survive.
+func TestRestoreKeepsWhatARetargetedDanglingChainReaches(t *testing.T) {
+	dir := t.TempDir()
+	valuable := filepath.Join(dir, "valuable.jsonl")
+	write(t, valuable, "keep me", 0o644)
+	intermediate := filepath.Join(dir, "intermediate")
+	link := filepath.Join(dir, "runs.jsonl")
+	if err := os.Symlink(intermediate, link); err != nil {
+		t.Fatal(err)
+	}
+	set := Take(link)
+	if err := os.Symlink(valuable, intermediate); err != nil { // another process, mid-run
+		t.Fatal(err)
+	}
+	set.Restore()
+	if got := read(t, valuable); got != "keep me" {
+		t.Fatalf("a file that predates the run must survive: %q", got)
+	}
+	if got, err := os.Readlink(link); err != nil || got != intermediate {
+		t.Fatalf("the link must be kept: %q %v", got, err)
+	}
+}
+
+// A directory that appears at a dangling link's end (another writer's) stays.
+func TestRestoreKeepsADirectoryAtADanglingLinksEnd(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "runs.jsonl.d")
+	link := filepath.Join(dir, "runs.jsonl")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	set := Take(link)
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	set.Restore()
+	if info, err := os.Stat(target); err != nil || !info.IsDir() {
+		t.Fatalf("a directory at the link's end must survive: %v", err)
+	}
+}
+
+// A dangling link whose missing end has no parent directory yet: a file that appears there mid-run is left alone.
+func TestRestoreRemovesNothingWhenTheDanglingEndHadNoParent(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "absent", "runs.jsonl")
+	link := filepath.Join(dir, "runs.jsonl")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	set := Take(link)
+	write(t, target, "another writer", 0o644)
+	set.Restore()
+	if got := read(t, target); got != "another writer" {
+		t.Fatalf("got %q", got)
+	}
+	if got, err := os.Readlink(link); err != nil || got != target {
+		t.Fatalf("the link must be kept: %q %v", got, err)
+	}
+}
+
+// Codex review: relink staged its link at a fixed name and removed whatever was there first. It stages in a
+// fresh, exclusively created directory instead, so a file at the old name survives and nothing is left behind.
+func TestRelinkLeavesOtherFilesAlone(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "runs.jsonl")
+	write(t, path, "regular", 0o644)
+	sentinel := filepath.Join(dir, ".runs.jsonl.link-tmp")
+	write(t, sentinel, "not ours", 0o644)
+	if err := relink(path, "target"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.Readlink(path); err != nil || got != "target" {
+		t.Fatalf("the path must be the link: %q %v", got, err)
+	}
+	if got := read(t, sentinel); got != "not ours" {
+		t.Fatalf("a file at the old staging name must survive: %q", got)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".runs.jsonl.link-*")); len(left) != 1 {
+		t.Fatalf("staging left behind: %v", left)
 	}
 }

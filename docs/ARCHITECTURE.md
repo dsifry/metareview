@@ -235,7 +235,10 @@ Enforces review-before-push **in git**, not in a command-string parser (which is
   `ClassifiedMarkdown`, shared by task-done, pr-ready and epic-ready.
 - **Gate rollback** (`internal/rollback`, #152): a failed task-done / pr-ready / epic-ready / learning run puts
   back the files it touched — write-temp-then-rename with the file's own mode, never a truncating write; a
-  symlinked output keeps its link — and removes what it created, the `FINDINGS.md` render included. A concurrent
+  symlinked output keeps its link, a dangling one included (a file written through a dangling link is left: Restore
+  cannot tell it from another writer's) — and removes what it created, the `FINDINGS.md` render included. The output directories it left empty are taken back by `internal/emptydir.Prune`, which
+  removes only a real, empty directory reached from the root through real directories: a project may link
+  `docs/metareview` (or `docs`, `.metareview`) into another repository, and that link survives. A concurrent
   render removed in that window is re-derived from its writer's ledger at that writer's next render; a render
   left behind would outlive the restored ledger, and the carry-over would keep its unknown lines forever.
 - **`FINDINGS.md` merges as a union (#181).** Two branches that each regenerate it (a new blocker, a new
@@ -481,7 +484,8 @@ list below is illustrative, omitting e.g. `judge`, `gate`, `converge`, `export`)
   rejection buckets; see `internal/lensoutput`'s package doc and the conformance corpus in
   `tests/go/test-lens-conformance.sh`).
 - **Review state & logs:** `reviewlog` (parse/discover `.md` logs), `reviewstate`, `reviewmanifest`,
-  `findings`, `runchain` (lineage), `state`/`jsonl` (append/scan), `reviewprompt`, `rollback` (gate-run restore).
+  `findings`, `runchain` (lineage), `state`/`jsonl` (append/scan), `reviewprompt`, `rollback` (gate-run restore),
+  `emptydir` (symlink-safe removal of the empty output dirs a failed run leaves).
 - **Gate & install:** `setup` (mode/prereqs + hook install), `status` (branch scope, `CommitGate`/`PushGate`,
   `BuildForBranch`, coverage/unreviewed), `session` (binds a host session to the worktree its work is in, so
   the Stop hook `hooks/pre-finish.sh` evaluates that worktree rather than the checkout the host launched in —
@@ -543,6 +547,9 @@ list below is illustrative, omitting e.g. `judge`, `gate`, `converge`, `export`)
 - Differential proof binds against `base..head`, not the fix diff — bind against `FixEntryHead..head`.
 - task-done scans untracked files: a finding's own TODO text can self-reference; clear via `--previous-run`
   to the opening run, and an untracked file over 4,000 bytes raises `UNTRACKED_TRUNCATED`.
+- `os.Remove` on a symlink unlinks the link, even one to a non-empty directory, and `os.Stat` calls a dangling
+  link absent. A failed gate run's cleanup deleted a linked `docs/metareview` this way. Remove a directory in
+  the user's tree only through `emptydir.Prune`, and snapshot with `os.Lstat`/`os.Readlink`, not `os.Stat` alone.
 - The module-root package is embed-only (no statements) so it stays out of the coverage profile — keep it
   that way and leave it in `tests/coverage-exclude.txt`; its embed integrity is guarded by
   `githookassets_test.go` instead of by coverage.
