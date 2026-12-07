@@ -337,7 +337,7 @@ if items:
         print("  - %s [%s]" % (i.get("target", "?"), i.get("verdict", "?")), file=sys.stderr)
     if len(items) > 10:
         print("  … and %d more" % (len(items) - 10), file=sys.stderr)
-print("metareview: clear them, or record one with `metareview override request`.", file=sys.stderr)
+print("metareview: clear them, or record one with `metareview override request <id> --by \"<agent name>\" --reason \"<why>\"`, adding `--escalation <run-id>` for an ESCALATED run (a human grants it; never run override grant yourself; metareview override --help).", file=sys.stderr)
 ' || true
   exit 0
 fi
@@ -408,13 +408,13 @@ except Exception:
     summary = ""
 print(json.dumps({
     "decision": "block",
-    "reason": "metareview has unresolved blockers%s. Run `metareview status --json` to see what must be cleared, fix them, or record a process override with a reason.%s" % (summary, where()),
+    "reason": "metareview has unresolved blockers%s. Run `metareview status --json` to see what must be cleared, fix them, or request a process override with a reason under your own --by (a human grants it, never you; see `metareview override --help`).%s" % (summary, where()),
 }))
 ' 2>/dev/null)"
   # If python is missing or died, still block — with a valid, static response. Failing to describe
   # the blockers must never become failing to block.
   if [ -z "$RESPONSE" ]; then
-    RESPONSE='{"decision":"block","reason":"metareview has unresolved blockers. Run `metareview status --json` to see what must be cleared, fix them, or record a process override with a reason."}'
+    RESPONSE='{"decision":"block","reason":"metareview has unresolved blockers. Run `metareview status --json` to see what must be cleared, fix them, or request a process override with a reason under your own --by (a human grants it, never you; see `metareview override --help`)."}'
   fi
   printf '%s\n' "$RESPONSE"
 else

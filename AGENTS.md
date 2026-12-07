@@ -67,7 +67,7 @@ Advisory notes can be recorded for later, but blockers are current work.
 When a blocker cannot be fixed and the workflow is deliberately stepped outside of, record the exception
 instead of working around it:
 
-- `metareview override request <finding-id> --reason "<text>" [--escalation "<text>"]` — available to
+- `metareview override request <finding-id> --by "<agent name>" --reason "<text>" [--escalation <run-id>]` — available to
   whoever drives the run, including an orchestrating agent. It does **not** clear the gate: the finding
   keeps blocking and `metareview override list --pending` exits nonzero, so CI stays red.
 - `metareview override grant <finding-id> --reason "<text>"` — the acknowledgement, and it must come from
@@ -76,6 +76,13 @@ instead of working around it:
   to grant it. `--by` is audit metadata, not authentication: it records who claims to have acted, and a
   local CLI cannot verify that. Enforce the boundary with whatever authenticates actors in your
   environment when it matters.
+- As the agent driving a run, always request under your own name (`--by "<agent name>"`). Without `--by` the actor is
+  the checkout's git `user.email`, often the human's, and a request filed in the human's name is one that human can
+  never grant. A pending request can't be re-filed under any name; the refusal names its way out. For a blocker of an
+  ESCALATED run, pass `--escalation <run-id>`: a grant of a request without it lifts nothing. Never grant, not even in
+  a human's name, and never with a defaulted `--by`: a grant with no request is accepted but recorded as self-served
+  (§9.7 of `docs/specs/2026-08-31-pins-and-bug-class.md`). See USAGE.md, "Who requests, who grants", or
+  `metareview override --help`.
 
 A blocker that exists only in a committed review log (no local ledger row) can be overridden too: the command
 imports it, with the other blockers of the logs that list it (#188). An ID found nowhere exits 1. An abandoned FSM run is closed the same way: `override request|grant <run-id>` (#179).

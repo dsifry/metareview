@@ -422,7 +422,20 @@ Enforces review-before-push **in git**, not in a command-string parser (which is
   with `--previous-run`. Editing a file invalidates only its own shard.
 - **Overrides** (`override request` / `grant`): requesting does NOT clear the gate; granting must come from
   **outside** the workflow (a human/authority) — the requester cannot grant. `--by` is audit metadata, not
-  authentication. An override is never a fix (`fixedInRunId` stays empty). **Closing an abandoned FSM run (#179):**
+  authentication. An override is never a fix (`fixedInRunId` stays empty). The refusals (requester grants; a pending
+  request re-filed) name the way out per row kind (`findings.pendingWayOut`, whose comment lists each case and the code it
+  mirrors): a grant by someone else, or the row's own close — a finding's `--previous-run` fix, or a fresh run at a new
+  head once its chain escalated (runchain refuses the chain then; the escalation reset closes it); a `--previous-run`
+  chain naming an imported row's run (not escalated); fresh evidence for a freshness row; a run no longer raising
+  pr-ready's summary. For a fixed finding's lift request, only a grant lifts the run's hard stop, though a fresh run at a later commit
+  (when its run's chain escalated) or a `--previous-run` chain naming its run closes the row as fixed again; the old
+  request stays on the row, and the lift can be re-filed (an imported row only through the chain); a pending run closure has none (it takes a fresh request
+  once its run moves on). Every other one adds that an escalated log keeps blocking until each blocker it lists
+  carries a granted override requested with `--escalation <run-id>` (`EscalationLiftedByOverrides`; `--escalation` is
+  free text, so only the run's ID lifts it), which a fixed finding or a superseded freshness row takes afresh (no other
+  closed row does). The refusals carry no ready-to-paste grant command. A
+  `--by` defaulted to git `user.email`, and a grant with no request on record (`GrantOverrideDetail`, the row the §9.7
+  `learning.selfServed` flags), each print a note. `override --help` prints the roles. **Closing an abandoned FSM run (#179):**
   `override request|grant <run-id>` on a run of the store left in a non-terminal state files a closure row
   (`findings.AbandonedRunRecord`: fingerprint `fsm:abandoned-run:<id>`, the run's own branch and init head, advisory —
   bookkeeping no review gate counts). A request alone leaves the run blocking `status` (it names who asked); once

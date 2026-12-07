@@ -240,8 +240,8 @@ A blocking finding is normally cleared by fixing it. When the workflow is delibe
 record it rather than working around it:
 
 ```bash
-metareview override request <finding-id> --reason "<why the workflow was exited>"
-metareview override grant   <finding-id> --reason "<why the exception is accepted>"
+metareview override request <finding-id> --by "<agent name>" --reason "<why the workflow was exited>"
+metareview override grant   <finding-id> --by "<their name>" --reason "<why the exception is accepted>"
 metareview override list [--pending]
 ```
 
@@ -249,6 +249,64 @@ metareview override list [--pending]
 from *outside* the workflow — the actor who requested an override cannot grant it. Both halves are recorded
 with actor, timestamp, and reason, and an override is never a fix — so post-merge learning can analyze
 exceptions separately from resolutions.
+
+### Who requests, who grants
+
+Requester and granter are separate roles. Whoever drives the run, an agent included, **requests**. The **grant** is
+the acknowledgement from outside the workflow: a human, or an authority explicitly designated as one (say, a CI job
+with restricted credentials), never the agent driving the run. The CLI refuses a grant by the actor that requested it.
+
+Why: `--by` is audit metadata, not authentication. §4.1 of
+[the pins & bug-class spec](docs/specs/2026-08-31-pins-and-bug-class.md) left the grant self-servable, to be tightened
+only if abused, so the separation of roles is what makes an override two-party. That spec's §9.7 trajectory monitor
+is the abuse detector: post-merge learning flags an override as **self-served** when its requester and granter are the
+same actor, or when it was granted with no request. The CLI accepts a grant with no request, because a human may
+override directly, but the monitor still flags it. The recommended flow:
+
+```bash
+# 1. The agent driving the run requests, under its OWN name.
+metareview override request <finding-id> --by "<agent name>" --reason "<why the workflow was exited>"
+# 2. A human grants, under THEIR own name.
+metareview override grant   <finding-id> --by "<their name>" --reason "<why the exception is accepted>"
+```
+
+Pitfalls:
+
+- **Don't file a request in a human's name.** That human can then never grant it. Without `--by`, the actor is the
+  checkout's `git config user.email`, which in a human's checkout is the human's, so an agent passes its own `--by`.
+  The CLI prints a note when `--by` was defaulted, on a request or a grant.
+- **A pending request can't be re-filed, under any name**: `finding … is override-pending, not open`. It has two
+  ways out: a grant by someone other than its requester, or the row closing on its own. The refusal names the way for
+  the row in hand:
+
+  | Row | Its own way out (besides a grant) |
+  |---|---|
+  | A finding | Fix it and re-run its gate with `--previous-run <run-id>`; a run that no longer raises it closes it as fixed. If that run ESCALATED, `--previous-run` is refused: commit the fix and run the gate fresh at a new commit (a new head), which closes it as fixed. |
+  | A fixed finding re-requested to lift its run's hard stop | Only a grant lifts the stop. (A fresh gate run at a commit later than the one that fixed it closes the row as fixed again when its run's chain escalated, and otherwise a `--previous-run` chain naming that run does; for an imported row, only that chain does. The old request stays on record, and the agent can re-file the lift under its own name.) |
+  | A row imported from a committed review log | A `--previous-run` chain naming the run that raised it, where this clone holds that run and it did not escalate. A fresh run never closes it. |
+  | A mutation-freshness row | A gate run with fresh `--mutation-report` evidence that no longer raises it supersedes it. |
+  | pr-ready's "Unresolved review blockers" summary | A pr-ready run that no longer raises it supersedes it. |
+  | An abandoned run's closure | None: it stays pending, but once the run moves on a fresh request is taken. |
+
+- **An ESCALATED run keeps blocking after its rows close**, until every blocker its review log lists carries a granted
+  override whose request names that run: `--escalation <run-id>`. `--escalation` is recorded as free text, but only the
+  run's ID lifts its hard stop. A fixed finding or a superseded mutation-freshness row takes that request afresh; a
+  superseded summary row takes none. Granting a request that lacks `--escalation`, or granting with no request at all,
+  lifts nothing, and leaves that row overridden, unable to take one. So after an escalation, grant only requests that name the run.
+- **A request filed under the wrong name** (say, an agent's request in the human's name) can't be re-filed while it
+  is pending, and the person it names can't grant it. Either someone else grants it, or the finding is fixed so its row
+  closes, as above. After an escalation, the agent then files the lift for each blocker under its own name, and the
+  human grants it:
+
+  ```bash
+  metareview override request <id> --by "<agent name>" --escalation <run-id> --reason "<why the stop should lift>"
+  ```
+- **The agent driving the run never grants**, not even in a human's name, and never with a defaulted `--by` (which
+  records the grant in the human's name). A grant with no request is accepted, but it is recorded as self-served, and
+  the CLI prints a note saying so.
+
+These rules stop the accidental case, not an actor that misreports itself. `metareview override --help` prints this
+summary.
 
 The same commands close an **abandoned FSM run** that should no longer block: pass the run's ID in place of a
 finding ID (`metareview override request <run-id> …`, then another actor's `grant`). A request alone leaves the run

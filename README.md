@@ -404,9 +404,10 @@ metareview fsm init --workflow sdlc-loop-proved --base <ref> --judge-model <mode
 metareview fsm state
 metareview fsm advance
 
-# record an escalation rather than working around a blocker
-metareview override request <finding-id> --reason "<why>"
-metareview override grant   <finding-id> --reason "<why accepted>"
+# record an escalation rather than working around a blocker: the agent requests under its own
+# name, a human grants under theirs (the requester can never grant; see USAGE.md, "Who requests, who grants")
+metareview override request <finding-id> --by "<agent name>" --reason "<why>"
+metareview override grant   <finding-id> --by "<their name>" --reason "<why accepted>"
 ```
 
 ## Philosophy
