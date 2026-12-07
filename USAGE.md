@@ -68,7 +68,7 @@ reads like a concrete defect is flagged back as a candidate blocker, never silen
 Blocking and defect findings never pass through that filter, and style/deprecation nits stay
 suppressed at every gate.
 
-**Big diffs are handled.** When a branch diff exceeds the review context limit, `task-done`/`pr-ready`
+**Big diffs are handled.** When a branch diff exceeds the review context limit, `task-done`/`pr-ready`/`epic-ready`
 cut it into content-stable **shards** and write one prompt pack per shard; you review each pack and write
 a result back, and the context-risk blocker clears once every shard (plus the cross-shard seam) has a
 fresh passing result. See the sharded-review section in [CLAUDE.md](CLAUDE.md).

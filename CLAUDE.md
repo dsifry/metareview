@@ -141,8 +141,9 @@ branch diff, cuts it into shards, and writes a prompt pack per shard under
 hash, and the directory the results belong in.
 
 1. Run the gate once. It reports `NEEDS_REVISION` with the context-risk blocker and writes the packs.
-2. Read `plan.json`. Review one subagent per `shard-<id>.md` against `rubrics/task-done-review-rubric.md`,
-   and one more over `cross-shard.md` when there is more than one shard.
+2. Read `plan.json`. Review one subagent per `shard-<id>.md` against the rubric the pack names
+   (`rubrics/task-done-review-rubric.md` for task-done and pr-ready, `rubrics/epic-ready-review-rubric.md` for
+   epic-ready), and one more over `cross-shard.md` when there is more than one shard.
 3. Write a result per shard to `docs/metareview/shards/<scope>/<target-slug>/shard-<id>.<shardHash>.result.json`
    and, for a multi-shard plan, `cross-shard.<planHash>.result.json`. The pack states the exact
    contract.

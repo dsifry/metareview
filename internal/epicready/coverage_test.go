@@ -15,6 +15,7 @@ import (
 	"github.com/dsifry/metareview/internal/gitcontext"
 	"github.com/dsifry/metareview/internal/knowledge"
 	"github.com/dsifry/metareview/internal/reviewlog"
+	"github.com/dsifry/metareview/internal/reviewmanifest"
 	"github.com/dsifry/metareview/internal/runchain"
 	"github.com/dsifry/metareview/internal/tasksource"
 )
@@ -467,7 +468,7 @@ func TestReviewerAndContextMarkdownHelpers(t *testing.T) {
 	if len(reviewerChildren(children)) != 1 || len(reviewerLogs(logs)) != 1 {
 		t.Fatal("reviewerChildren/reviewerLogs")
 	}
-	cm := contextMarkdown("run-1", epic, children, gitcontext.Context{ChangedFiles: []string{"src/a.go"}}, contextprofile.FromGit(gitcontext.Context{}, contextprofile.Options{}), kn, logs, "the-evidence", "gate")
+	cm := contextMarkdown("run-1", epic, children, gitcontext.Context{ChangedFiles: []string{"src/a.go"}}, contextprofile.FromGit(gitcontext.Context{}, contextprofile.Options{}), contextprofile.ShardPlan{}, "", reviewmanifest.Manifest{}, reviewmanifest.AggregateResult{}, kn, logs, "the-evidence", "gate")
 	for _, want := range []string{"epic body", "child body", "src/a.go", "the-evidence", "docs/SI.md", "Gate effect: `gate`"} {
 		if !strings.Contains(cm, want) {
 			t.Errorf("contextMarkdown missing %q", want)

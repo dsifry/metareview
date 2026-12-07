@@ -949,6 +949,19 @@ func TestReviewShardResultFlags(t *testing.T) {
 	if code, _, _ := runCLI(t, root, nil, "review", "pr-ready", "--base", "main", "--shard-result", res, "--cross-shard-result", cross); code != 0 && code != 1 {
 		t.Errorf("pr-ready shard flags: code=%d", code)
 	}
+	// epic-ready takes the same flags, and the files reach ingestion: they are accounted for in its log.
+	code, out, errOut := runCLI(t, root, nil, "review", "epic-ready", "docs/tasks/t.md", "--base", "main", "--shard-result", res, "--cross-shard-result", cross)
+	if code != 0 && code != 1 {
+		t.Fatalf("epic-ready shard flags: code=%d err=%q", code, errOut)
+	}
+	body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(strings.TrimSpace(out))))
+	if err != nil || !strings.Contains(string(body), "## Sharded Review") {
+		t.Errorf("epic-ready did not ingest the explicit result files (%v):\n%s", err, body)
+	}
+	// A plan has one cross-shard result, for epic-ready too.
+	if code, _, _ := runCLI(t, root, nil, "review", "epic-ready", "docs/tasks/t.md", "--cross-shard-result", cross, "--cross-shard-result", cross); code != 2 {
+		t.Errorf("a repeated --cross-shard-result on epic-ready exited %d, want 2", code)
+	}
 }
 
 func TestRecordLensesVerdictAndSubagentSuccess(t *testing.T) {

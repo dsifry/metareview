@@ -35,14 +35,16 @@ abbreviated — task-done/epic-ready/pr-ready also take `--evidence <file>` (a v
 |------|-----|---------|--------------|
 | **artifact** | `review artifact <path>` | a spec/plan/design/doc (no code yet) | **agent lenses** (scaffold → subagents fill rows; `NOT_REVIEWED` until done) |
 | **task-done** | `review task-done <id> --base <ref>` | one task's diff (small) | deterministic-local gate ⚠️ |
-| **pr-ready** | `review pr-ready --base <ref>` | the whole branch diff (sharded over 120 KB) | deterministic-local gate ⚠️ |
+| **pr-ready** | `review pr-ready --base <ref>` | the whole branch diff (sharded over 120 KB, as are task-done and epic-ready) | deterministic-local gate ⚠️ |
 | **epic-ready** | `review epic-ready <id>` | the epic's **integration diff** (base..HEAD, the union of the children's changes), **with the roll-up as context** — child evidence present? contradictions? intent drift? registry coverage? | deterministic heuristics (roll-up freshness) **+ a required adjudicated review** over the integration diff (base..HEAD) via the `epic-review-loop` workflow — same require-lenses gate as pr-ready/task-done |
 | **learn** | `learn --post-merge <pr>` | what the merged PR + bot findings teach us | learning extraction |
 
 `epic-ready` runs *after* every child task is task-done-reviewed. It reviews the epic's **integration diff**
 (base..HEAD, the union of the children's changes) **with the roll-up — child review logs, evidence, parent
 intent — as context**; the roll-up's own freshness is guarded by the deterministic pre-checks (re-read every
-run). See `internal/reviewers/epicready.go`, `rubrics/epic-ready-review-rubric.md`.
+run). An integration diff over the context limit is sharded like pr-ready's (its packs name the epic rubric), and
+covered shard results clear its context-risk blocker. See `internal/reviewers/epicready.go`,
+`rubrics/epic-ready-review-rubric.md`.
 
 ## 3. Two review engines — and the gap between them
 
@@ -417,9 +419,13 @@ Enforces review-before-push **in git**, not in a command-string parser (which is
   deliberately NOT a pattern — prefer an evidence receipt.
   A zero that does not start a clause ("shard 0 failed", "Passed: 0 Failed: 3") is a failure, and so is prose such
   as "TestX failed before the fix" — prefer receipts.
-- **Sharded review** (exclude-filtered diff > 120 KB): the gate writes prompt packs under
-  `.metareview/shards/…/plan.json`; review one subagent per shard + a cross-shard pack, write results, re-run
-  with `--previous-run`. Editing a file invalidates only its own shard.
+- **Sharded review** (exclude-filtered diff > 120 KB; task-done, pr-ready and epic-ready alike): the gate writes
+  prompt packs under `.metareview/shards/…/plan.json`; review one subagent per shard + a cross-shard pack against
+  the rubric the pack names (epic-ready's name `rubrics/epic-ready-review-rubric.md`), write results, re-run with
+  `--previous-run`. Editing a file invalidates only its own shard. The three gates share one wiring,
+  `internal/shardreview` (write packs, ingest results, aggregate the manifest, housekeep); add a scope there,
+  not a fourth copy. Shard results clear only the context-risk blocker — epic-ready still needs its adjudicated
+  `epic-review-loop` marker.
 - **Overrides** (`override request` / `grant`): requesting does NOT clear the gate; granting must come from
   **outside** the workflow (a human/authority) — the requester cannot grant. `--by` is audit metadata, not
   authentication. An override is never a fix (`fixedInRunId` stays empty). **Closing an abandoned FSM run (#179):**
@@ -488,7 +494,7 @@ list below is illustrative, omitting e.g. `judge`, `gate`, `converge`, `export`)
   hosts such as Codex report only the launch checkout), `githooktest` (black-box hook tests), `covergate`
   (floor gate).
 - **Context & evidence:** `gitcontext` (exclude-filtered diff), `githubcontext`, `contextpack`,
-  `contextprofile`, `shardpack` (shard packs), `evidence`, `mutation` (Stryker/gremlins report), `knowledge`,
+  `contextprofile`, `shardpack` (shard packs), `shardreview` (the shard wiring the three code gates share), `evidence`, `mutation` (Stryker/gremlins report), `knowledge`,
   `markdown`, `classify` (file class), `testconv` (test-file convention).
 - **FSM:** `fsm/{cli,machine,workflow,run,record,sandbox,kind}`.
 - **Sources & learning:** `tasksource`, `epicsource` (Beads etc.), `learning`, `learnsource`,

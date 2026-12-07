@@ -77,7 +77,7 @@ Lifecycle gate results use this contract:
 
 Exit handling: `0` means verify `PASS`/`PASS_ADVISORY` with zero blockers; `1` with a review path means follow that log; nonzero without a path means read stderr. `NOT_REVIEWED` artifact scaffolds are also blocking until completed. For `metareview fsm` see `docs/fsm/driving-a-workflow.md` (`3` = do the node's work; `1` + `GATE_FAILED` = run `resume_hint`).
 
-Task-done, epic-ready, and PR-ready context packs include a Context Profile. Task-done and PR-ready add a Context Shard Plan and prompt packs when the branch diff exceeds the review context limit, and a Review Manifest that accounts for source paths, generated path dispositions, chunk assignments, the plan hash, the shard results ingested, and manifest blockers; epic-ready renders "not sharded".
+Task-done, epic-ready, and PR-ready context packs include a Context Profile. All three add a Context Shard Plan and prompt packs when the reviewed diff exceeds the review context limit (for epic-ready, the integration diff; its packs name `rubrics/epic-ready-review-rubric.md`), and a Review Manifest that accounts for source paths, generated path dispositions, chunk assignments, the plan hash, the shard results ingested, and manifest blockers.
 
 To enforce this at the git level, run `metareview setup --install-hooks` (interactive; `--yes` for headless): an unreviewed `git push` is then **blocked** until the branch is review-clean (fail-closed; `--no-verify` escapes; it gates the checked-out branch — pushing a different ref is [#82](https://github.com/dsifry/metareview/issues/82)), while metareview never blocks a commit — its `post-commit` hook just nudges you to review what it wrote. See the "Enforce the review gate" section of [INSTALL.md](../INSTALL.md).
 
