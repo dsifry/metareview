@@ -1,6 +1,6 @@
 # metareview task-done context
 
-Run ID: `mrv-20261206-082625149298000-task-done-emptydir-ca46de6c`
+Run ID: `mrv-20261207-202853802438000-task-done-emptydir-ca46de6c`
 
 ## Task
 
@@ -60,15 +60,16 @@ func RealDir(root, rel string) bool {
 
 - Base: `28fb007c85c9e05927c55ce8cb7be111a132f487`
 - Requested base: `main`
-- Head: `dc7da78e88d3d188f367488412f457f0f8b27c5b`
+- Head: `30afa0eaff3ea029a73ee4de988ae2c90b01d1a7`
 - Branch: `fix/cleanup-keeps-symlinks`
 - Gate effect: `gate`
 
 ## Context Profile
 
-- Raw diff bytes: `44358`
+- Raw diff bytes: `222121`
 - Filtered diff bytes: `44358`
 - Risk level: `none`
+- Generated files excluded: docs/metareview/context/mrv-20261206-082625149298000-task-done-emptydir-ca46de6c-context.md, docs/metareview/context/mrv-20261206-082639001920000-pr-ready-branch-10d735e5-context.md, docs/metareview/fsm/mrv-20261206-081459379942000-fsm-sdlc-loop-clean-sdlc-loop-clean-bd2d3192/audit.redacted.jsonl, docs/metareview/fsm/mrv-20261206-081459379942000-fsm-sdlc-loop-clean-sdlc-loop-clean-bd2d3192/manifest.json, docs/metareview/fsm/mrv-20261206-081459379942000-fsm-sdlc-loop-clean-sdlc-loop-clean-bd2d3192/snapshot.json, docs/metareview/fsm/mrv-20261206-081459379942000-fsm-sdlc-loop-clean-sdlc-loop-clean-bd2d3192/workflow.yaml, docs/metareview/reviews/mrv-20261206-082625149298000-task-done-emptydir-ca46de6c.md, docs/metareview/reviews/mrv-20261206-082639001920000-pr-ready-branch-10d735e5.md
 
 ## Context Shard Plan
 
@@ -97,6 +98,17 @@ Not sharded.
 - internal/setup/symlink_hookdir_test.go
 - internal/taskdone/review.go
 - internal/taskdone/symlink_cleanup_test.go
+
+### Path Dispositions
+
+- docs/metareview/context/mrv-20261206-082625149298000-task-done-emptydir-ca46de6c-context.md: generated (metareview generated review artifact excluded from source manifest)
+- docs/metareview/context/mrv-20261206-082639001920000-pr-ready-branch-10d735e5-context.md: generated (metareview generated review artifact excluded from source manifest)
+- docs/metareview/fsm/mrv-20261206-081459379942000-fsm-sdlc-loop-clean-sdlc-loop-clean-bd2d3192/audit.redacted.jsonl: generated (metareview generated review artifact excluded from source manifest)
+- docs/metareview/fsm/mrv-20261206-081459379942000-fsm-sdlc-loop-clean-sdlc-loop-clean-bd2d3192/manifest.json: generated (metareview generated review artifact excluded from source manifest)
+- docs/metareview/fsm/mrv-20261206-081459379942000-fsm-sdlc-loop-clean-sdlc-loop-clean-bd2d3192/snapshot.json: generated (metareview generated review artifact excluded from source manifest)
+- docs/metareview/fsm/mrv-20261206-081459379942000-fsm-sdlc-loop-clean-sdlc-loop-clean-bd2d3192/workflow.yaml: generated (metareview generated review artifact excluded from source manifest)
+- docs/metareview/reviews/mrv-20261206-082625149298000-task-done-emptydir-ca46de6c.md: generated (metareview generated review artifact excluded from source manifest)
+- docs/metareview/reviews/mrv-20261206-082639001920000-pr-ready-branch-10d735e5.md: generated (metareview generated review artifact excluded from source manifest)
 
 ### Manifest Blockers
 
@@ -1204,13 +1216,13 @@ No Beads knowledge facts found.
 
 ## Evidence
 
-Verification evidence (head dc7da78, this worktree):
+Verification evidence (commands run at head 30afa0e, this worktree; later commits change only docs/metareview artifacts):
 - gofmt -l . exited 0 with no output
 - go vet ./... exited 0
 - go test ./... -count=1 exited 0
-- make cover exited 0 (coverage gate passed, every required package 100.0%)
-- golangci-lint v2.13.1 run ./... exited 0 (0 issues)
-- git diff --check 28fb007..HEAD exited 0
-- metareview fsm sdlc-loop-clean run mrv-20261206-081459379942000-fsm-sdlc-loop-clean-sdlc-loop-clean-bd2d3192 reached DONE(clean), judge codex/gpt-6-astra effort high
+- make cover exited 0 (coverage gate passed)
+- git diff --check 28fb007..HEAD -- . ':(exclude)docs/metareview' exited 0 (generated review artifacts excluded: the context packs embed diff text with trailing whitespace)
+- metareview fsm review-loop run mrv-20261207-202207087962000-fsm-review-loop-review-loop-0a2c955e reached DONE(reviewed): 10 lens reviewers (claude-opus-5, effort low), judge codex/gpt-6-astra effort high; 2 candidates, 1 rejected, 1 confirmed advisory (P3, internal/rollback/rollback_test.go:437, the test does not assert the link survives), 0 blockers
+- golangci-lint not run locally (not installed); CI runs it
 - shellcheck not run locally (not installed); no shell scripts changed
 
