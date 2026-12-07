@@ -55,7 +55,8 @@ git config metareview.trunk sprint1/integration   # or: export METAREVIEW_TRUNK=
 A branch cut from it is then measured from it, where it left the trunk. Everything else is measured as before: the
 trunk itself and `main` or `master`, a branch cut from `main` (a hotfix), and a branch the trunk already holds all
 of. Set with `git config`, the git hooks and the Stop gate see it too; the environment variable
-reaches them only if the process running them inherits it. It must be a local branch: a name that does not exist
+reaches them only if the process running them inherits it, and it applies to every repository that process touches —
+one without that branch then fails closed — so prefer `git config` over exporting it in a shell profile. It must be a local branch: a name that does not exist
 is an error, not a silent fallback to `main`.
 
 **The result contract (memorize this):**

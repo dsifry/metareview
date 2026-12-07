@@ -294,7 +294,7 @@ Enforces review-before-push **in git**, not in a command-string parser (which is
   bare one's default), or whose reflogs were expired, has no former names, so a rewrite then a rename orphans a run
   there; from other checkouts a renamed branch's run reads as orphaned (only the renamed branch reads its own
   reflog); a stack rebased as a whole keeps its base branch's runs on the base branch only; the range leg needs a
-  local `main` or `master`. a squash-merged (then deleted) lower branch of a stack keeps blocking the upper branch through the range leg until
+  local `main` or `master`, or a configured trunk the branch was cut from. a squash-merged (then deleted) lower branch of a stack keeps blocking the upper branch through the range leg until
   it is rebased `--onto` main (the blocker names the lower branch); a detached HEAD other than a rebase (bisect, an
   inspection checkout) has no name leg; "orphaned" means the recorded branch is gone, even when a live stacked branch
   still holds its commits — so `git switch -c copy`, `git branch -D orig`, then a rewrite orphans orig's items on the
@@ -361,7 +361,9 @@ Enforces review-before-push **in git**, not in a command-string parser (which is
   on the trunk itself, `main` or `master` — read by `symbolic-ref`, through an in-progress rebase's `head-name`, and
   without regard to case — nor on an unborn HEAD, so the trunk keeps its own fork point from main and main keeps
   its HEAD~1 guard. Every other case is exactly the unconfigured resolution, and HEAD sharing no history with the
-  trunk (merge-base exit 1) is one of them. It fails closed: a value that is not a local branch is `ErrTrunk`
+  trunk (merge-base exit 1) is one of them, except in a shallow clone, where that is an error. So is a branch just
+  cut from the trunk with no commits yet: indistinguishable from one the trunk holds all of, it is measured from main
+  (wider) until its first commit. It fails closed: a value that is not a local branch is `ErrTrunk`
   (`--base last-reviewed` exits 2 on it), and any other git failure or stall on the way aborts, never falling back
   to main. Git config, not a flag, so the git hooks, the Stop gate and `status` resolve the same fork point as the
   gate; the env var reaches a hook only if the process running it inherits it. An explicit `--base` does not

@@ -337,11 +337,13 @@ var errNoDefaultBase = errors.New("invalid git base: unable to resolve default b
 // (forked=false) — on the default branch itself, or with neither branch. A configured trunk that cannot be used is
 // an error, never a fallback to main.
 //
-// The trunk's fork point T is used only when it says more than main does: T is not HEAD (a trunk that already holds
-// all of HEAD — a branch the trunk was cut from or has merged, or one cut from it with no commits yet — would measure
-// an empty range), and T is not an ancestor of the fork point from main (a hotfix cut from main after the trunk left
-// it forked from main, not from the trunk). Otherwise, and whenever no trunk applies, resolution is exactly the
-// unconfigured one.
+// The trunk's fork point T is used only when it says more than main does: T is not HEAD, and T is not an ancestor of
+// the fork point from main (a hotfix cut from main after the trunk left it forked from main, not from the trunk).
+// T == HEAD means the trunk holds all of HEAD: a branch the trunk was cut from or has merged, whose own commits an
+// empty range would let through unreviewed — or a branch just cut from the trunk with no commits yet, for which the
+// empty range would be the truth. The two cannot be told apart, so both resolve as unconfigured: wider for the fresh
+// branch (the trunk's commits since main count until its first commit), never empty for the other. Otherwise, and
+// whenever no trunk applies, resolution is exactly the unconfigured one.
 func defaultBase(root string) (base string, forked bool, err error) {
 	// These two run BEFORE the loop, and discarding their errors undid the guard below twice
 	// over: a stuck git burned two more full deadlines before the abort could fire, and — worse —

@@ -60,8 +60,9 @@ func realGit(root string, args ...string) ([]byte, error) {
 }
 
 // ResolveBranchScope works out what this branch changed. base may be empty, in which case
-// gitcontext resolves it the way every other command does (merge-base with the configured
-// metareview.trunk, then main, then master, then HEAD~1) so the answer matches what a review would have been run against.
+// gitcontext resolves it the way every other command does (merge-base with main, then master,
+// then HEAD~1 — or with the configured metareview.trunk for a branch cut from it; see
+// gitcontext.defaultBase) so the answer matches what a review would have been run against.
 func ResolveBranchScope(root, base string, run RunGit) (BranchScope, error) {
 	return resolveBranchScope(root, base, run, false)
 }

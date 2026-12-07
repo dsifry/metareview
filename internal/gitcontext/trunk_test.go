@@ -3,6 +3,7 @@ package gitcontext
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -168,7 +169,7 @@ func TestStandingOnATrunkResolvesAsUnset(t *testing.T) {
 // trunk holds all of HEAD, or HEAD forked from main after the trunk did, resolution is the unset one — never an empty
 // range, never main's commits counted as the branch's own.
 func TestATrunkMeasuresOnlyBranchesCutFromIt(t *testing.T) {
-	r, mainFork, trunkFork := trunkRepo(t)
+	r, _, trunkFork := trunkRepo(t)
 	r.git("config", TrunkConfigKey, "sprint1/integration")
 	mainTip := strings.TrimSpace(r.git("rev-parse", "main"))
 
@@ -201,8 +202,8 @@ func TestATrunkMeasuresOnlyBranchesCutFromIt(t *testing.T) {
 	r.git("checkout", "-q", "--detach", trunkFork)
 	assertAsUnset(t, r, "detached at the trunk's tip")
 
-	// A branch cut from the trunk after the trunk merged main still forks from the trunk: the two fork points are
-	// unrelated, and the trunk is the one it was cut from.
+	// A branch cut from the trunk after the trunk merged main still forks from the trunk: main's fork point (its tip)
+	// is an ancestor of the trunk's, not the other way round, so the trunk's is the nearer one.
 	r.git("checkout", "-q", "sprint1/integration")
 	r.git("merge", "-q", "--no-edit", "main")
 	merged := strings.TrimSpace(r.git("rev-parse", "HEAD"))
@@ -210,21 +211,27 @@ func TestATrunkMeasuresOnlyBranchesCutFromIt(t *testing.T) {
 	r.write("l.go", "package p\n")
 	r.commit("late")
 	if got, ok, err := ForkPoint(r.root); err != nil || !ok || got != merged {
-		t.Fatalf("cut from a trunk that merged main: ForkPoint = %s %v %v, want %s (not %s)", got, ok, err, merged, mainFork)
+		t.Fatalf("cut from a trunk that merged main: ForkPoint = %s %v %v, want %s (not main's tip %s)", got, ok, err, merged, mainTip)
 	}
 }
 
 // A rebase in progress on the trunk is still on the trunk: HEAD is detached, but the branch being rewritten is the
-// trunk, so resolution is the unset one.
+// trunk, so resolution is the unset one. The rebase rewrites the trunk in place (onto its own HEAD~1), so the
+// stopped HEAD is a fresh copy of its last commit: read as detached, the trunk would apply, its fork point would be
+// HEAD~1, and the range would silently drop the trunk's earlier commits.
 func TestARebaseOfTheTrunkResolvesAsUnset(t *testing.T) {
-	r, _, _ := trunkRepo(t)
+	r, mainFork, _ := trunkRepo(t)
 	r.git("config", TrunkConfigKey, "sprint1/integration")
 	r.git("checkout", "-q", "sprint1/integration")
-	cmd := exec.Command("git", "rebase", "-q", "--exec", "false", "main") // stops after the first commit
+	cmd := exec.Command("git", "rebase", "-q", "--no-ff", "--exec", "false", "HEAD~1") // stops after the first pick
+	cmd.Env = append(os.Environ(), "GIT_COMMITTER_DATE=2030-01-01T00:00:00")
 	cmd.Dir = r.root
 	_ = cmd.Run()
 	if out := gitOut(r, "symbolic-ref", "-q", "HEAD"); out != "" {
 		t.Fatalf("the rebase must have stopped with HEAD detached, got %q", out)
+	}
+	if got, err := resolveBase(r.root, ""); err != nil || got != mainFork {
+		t.Fatalf("mid-rebase on the trunk: base = %s %v, want its own fork from main %s", got, err, mainFork)
 	}
 	assertAsUnset(t, r, "mid-rebase on the trunk")
 }
@@ -239,9 +246,9 @@ func TestAnUnbornHeadHasNoForkPointWithATrunk(t *testing.T) {
 	}
 }
 
-// The trunk must be named exactly. A spelling that differs only in case would resolve on a case-insensitive filesystem
-// and then never match the branch HEAD is on; it is ErrTrunk on every filesystem. HEAD spelled in another case (a
-// `git checkout Trunk` there) is still on the trunk.
+// The trunk must be named exactly. A spelling that differs only in case resolves on a case-insensitive filesystem only
+// while the ref is loose, so the answer would change with a gc; it is ErrTrunk on every filesystem. HEAD spelled in
+// another case (a `git checkout Trunk` there) is still on the trunk, which errs toward the unconfigured answer.
 func TestTrunkNamesMustMatchExactly(t *testing.T) {
 	r, _, _ := trunkRepo(t)
 	r.git("config", TrunkConfigKey, "Sprint1/Integration")
@@ -428,5 +435,39 @@ func TestTrunkLabel(t *testing.T) {
 	t.Setenv(TrunkEnv, "master")
 	if got := TrunkLabel(r.root); got != "master (METAREVIEW_TRUNK) or main" {
 		t.Fatalf("from the env: %q", got)
+	}
+}
+
+// In a shallow clone a missing merge base with the trunk means the history is cut off, not unrelated: an error, as it
+// is for an explicit --base, never a quiet fall-through to HEAD~1.
+func TestAShallowCloneWithoutTheTrunksForkPointIsAnError(t *testing.T) {
+	r, _, _ := trunkRepo(t)
+	clone := &repo{t: t, root: t.TempDir()}
+	clone.git("clone", "-q", "--depth", "1", "--no-single-branch", "file://"+r.root, ".")
+	clone.git("branch", "-q", "sprint1/integration", "origin/sprint1/integration")
+	clone.git("config", TrunkConfigKey, "sprint1/integration")
+	clone.git("checkout", "-q", "feat")
+	if _, _, err := ForkPoint(clone.root); err == nil || !strings.Contains(err.Error(), "shallow clone") {
+		t.Fatalf("err = %v, want the shallow-clone refusal", err)
+	}
+	installFakeGit(t, func(_ string, args ...string) (string, error) {
+		switch {
+		case args[0] == "config":
+			return "sprint1/integration", nil
+		case args[0] == "for-each-ref":
+			return "refs/heads/sprint1/integration", nil
+		case args[0] == "symbolic-ref":
+			return "refs/heads/feat", nil
+		case args[0] == "merge-base":
+			return "", &gitExitError{code: 1}
+		case argsHave(args, "--is-shallow-repository"):
+			return "", fmt.Errorf("stalled: %w", ErrTimeout)
+		case args[0] == "rev-parse":
+			return "deadbeefdeadbeef", nil
+		}
+		return "", nil
+	})
+	if _, _, err := ForkPoint("root"); !errors.Is(err, ErrTimeout) {
+		t.Fatalf("a stalled shallow check aborts: err = %v", err)
 	}
 }

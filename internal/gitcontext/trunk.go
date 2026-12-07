@@ -44,7 +44,8 @@ func configuredTrunk(root string) (name, source string, err error) {
 // Trunk returns the configured trunk — TrunkEnv, else TrunkConfigKey — or "" when neither is set. A name that is set
 // must be an existing local branch, spelled exactly: anything else is ErrTrunk, and a git failure while checking
 // aborts. The check lists refs rather than resolving one: on a case-insensitive filesystem a loose ref resolves under
-// any spelling, and a trunk spelled other than its branch would then never be recognised as the branch HEAD is on.
+// any spelling, so a mis-cased name would pass while the ref is loose and break every later `refs/heads/<name>`
+// lookup once it is packed — the answer would change with a gc.
 func Trunk(root string) (string, error) {
 	name, source, err := configuredTrunk(root)
 	if err != nil || name == "" {
@@ -64,21 +65,21 @@ func Trunk(root string) (string, error) {
 	return name, nil
 }
 
-// TrunkFor is the configured trunk HEAD may be measured from (trunkForHead), or "" when there is none — unset, or HEAD
+// trunkFor is the configured trunk HEAD may be measured from (trunkForHead), or "" when there is none — unset, or HEAD
 // on the trunk itself, main or master, or HEAD unborn.
-func TrunkFor(root string) (string, error) {
+func trunkFor(root string) (string, error) {
 	return trunkForHead(root, tryGit(root, "rev-parse", "HEAD"))
 }
 
 // TrunkLabel names the branches HEAD's fork point is looked for on, for error text: "main or master", with the
-// configured trunk named first when it applies to HEAD (TrunkFor). A trunk that cannot be used is still named — that
+// configured trunk named first when it applies to HEAD (trunkFor). A trunk that cannot be used is still named — that
 // is the setting to fix.
 func TrunkLabel(root string) string {
 	name, source, err := configuredTrunk(root)
 	if err != nil || name == "" {
 		return "main or master"
 	}
-	if applies, err := TrunkFor(root); err == nil && applies == "" {
+	if applies, err := trunkFor(root); err == nil && applies == "" {
 		return "main or master"
 	}
 	if source != TrunkEnv {
@@ -140,12 +141,20 @@ func rebasingBranch(root string) (string, error) {
 }
 
 // trunkForkPoint is merge-base(HEAD, refs/heads/<trunk>) — by its full ref, so a tag or remote-tracking ref sharing the
-// trunk's name never stands in for it — and false when they share no history (git's exit 1). Any other failure (a
-// stall, an unreadable commit) aborts.
+// trunk's name never stands in for it — and false when they share no history (git's exit 1). In a shallow clone that
+// "no" means the history is cut off, not unrelated, so it is an error, as it is for an explicit --base (baseref).
+// Any other failure (a stall, an unreadable commit) aborts.
 func trunkForkPoint(root, trunk string) (string, bool, error) {
 	base, err := git(root, "merge-base", "HEAD", "refs/heads/"+trunk)
 	var exit *gitExitError
 	if errors.As(err, &exit) && exit.code == 1 {
+		shallow, err := git(root, "rev-parse", "--is-shallow-repository")
+		if err != nil {
+			return "", false, fmt.Errorf("checking for a shallow clone, to measure HEAD from the trunk %s: %w", trunk, err)
+		}
+		if shallow == "true" {
+			return "", false, fmt.Errorf("the trunk %s has no merge base with HEAD in this shallow clone; fetch full history (e.g. actions/checkout fetch-depth: 0)", trunk)
+		}
 		return "", false, nil
 	}
 	if err != nil {
