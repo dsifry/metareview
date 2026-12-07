@@ -294,7 +294,7 @@ Enforces review-before-push **in git**, not in a command-string parser (which is
   bare one's default), or whose reflogs were expired, has no former names, so a rewrite then a rename orphans a run
   there; from other checkouts a renamed branch's run reads as orphaned (only the renamed branch reads its own
   reflog); a stack rebased as a whole keeps its base branch's runs on the base branch only; the range leg needs a
-  local `main` or `master`, or a configured trunk the branch was cut from. a squash-merged (then deleted) lower branch of a stack keeps blocking the upper branch through the range leg until
+  local `main` or `master`. a squash-merged (then deleted) lower branch of a stack keeps blocking the upper branch through the range leg until
   it is rebased `--onto` main (the blocker names the lower branch); a detached HEAD other than a rebase (bisect, an
   inspection checkout) has no name leg; "orphaned" means the recorded branch is gone, even when a live stacked branch
   still holds its commits — so `git switch -c copy`, `git branch -D orig`, then a rewrite orphans orig's items on the
@@ -348,33 +348,34 @@ Enforces review-before-push **in git**, not in a command-string parser (which is
   SHA equals what the base resolves to now — a SHA `--base`, or a branch that has not moved past the fork point.
   One recorded with `--base main` after main advanced holds main's tip, a different diff, so it no longer matches
   and the review is re-recorded.
-- **A configured trunk (`metareview.trunk`):** the default base (no `--base`) and `gitcontext.ForkPoint` measure
-  a branch cut from a trunk other than main from that trunk. `gitcontext.Trunk` reads `METAREVIEW_TRUNK`, else `git
-  config metareview.trunk` (set it with `--local`, or per worktree with `extensions.worktreeConfig`; a `--global`
-  value applies to every repository and fails closed in each one without that branch), and requires
-  `refs/heads/<name>` spelled exactly (`for-each-ref`, so a case-insensitive filesystem cannot pass a mis-cased
-  name). `defaultBase` computes the unconfigured answer U through the unchanged main/master loop (`mainBase`) and the
-  trunk's fork point T = `merge-base(HEAD, <tip>)`, the tip being the commit the listed branch points at (never a name
-  a same-named tag or a case-variant sibling could stand in for). It uses T only when it is nearer than U on the same
-  line (U an ancestor of T), or when there is no fork point from main at all: T..HEAD is then U..HEAD less the
-  trunk's own commits, a subset — never a range with commits the unconfigured one leaves out (reviews recorded at
-  extra commits would count for the branch). Every other case is U: a hotfix cut from main after the trunk left it, a
-  branch cut from the trunk that has since merged main (T and U unrelated), a HEAD main already holds. T == HEAD (the
-  trunk holds all of HEAD: a branch it was cut from or merged, whose own commits would get an empty range) is never
-  used. It never applies when HEAD is
-  on the trunk itself, `main` or `master` — read by `symbolic-ref`, through an in-progress rebase's `head-name`, and
-  without regard to case — nor on an unborn HEAD, so the trunk keeps its own fork point from main and main keeps
-  its HEAD~1 guard. Every other case is exactly the unconfigured resolution, and HEAD sharing no history with the
-  trunk (merge-base exit 1) is one of them, except in a shallow clone, where that is an error. So is a branch just
-  cut from the trunk with no commits yet: indistinguishable from one the trunk holds all of, it is measured from main
-  (wider) until its first commit. It fails closed: a value that is not a local branch is `ErrTrunk` wherever the trunk would apply (on main, master,
-  the trunk or an unborn HEAD it is not consulted, so a trunk deleted at the end of a sprint does not break main)
-  (`--base last-reviewed` exits 2 on it), and any other git failure or stall on the way aborts, never falling back
-  to main. Git config, not a flag, so the git hooks, the Stop gate and `status` resolve the same fork point as the
-  gate; the env var reaches a hook only if the process running it inherits it. An explicit `--base` does not
-  consult it for the reviewed diff, but `last-reviewed`, the incremental pr-ready blocker scope and the branch
-  scoping of findings and runs (`scope.Load`, through `ForkPoint`) always do; with an unusable trunk `scope.Load`
-  leaves the scope unknown, which puts everything in scope and fails toward blocking.
+- **A configured trunk (`metareview.trunk`):** refines the default base (no `--base`) and `gitcontext.ForkPoint` for a
+  branch cut from a trunk other than main. `gitcontext.Trunk` reads `METAREVIEW_TRUNK`, else `git config
+  metareview.trunk` (set it with `--local`, or per worktree with `extensions.worktreeConfig`; a `--global` value
+  applies to every repository and fails closed in each one without that branch), and requires the exact
+  `refs/heads/<name>` line from `for-each-ref` (any name git accepts for a branch; a case-insensitive filesystem cannot
+  pass a mis-cased one). `defaultBase` computes the unconfigured answer U through the unchanged main/master loop
+  (`mainBase`) and the trunk's fork point T = `merge-base(HEAD, <tip>)`, the tip being the commit the listed branch
+  points at (never a name a same-named tag or a case-variant sibling could stand in for). T replaces U only when U is
+  a fork point from main or master and an ancestor of T — T nearer on the same line — so T..HEAD is U..HEAD less the
+  commits the trunk holds: a subset, never a range with commits the unconfigured one leaves out (reviews recorded at
+  extra commits would count for the branch by commit identity). Every other case is exactly the unconfigured
+  answer: no fork point from main (no main or master — the default branch is then unknown, and T could take in its
+  merged commits), a hotfix cut from main after the trunk left it, a branch cut from the trunk that has since merged
+  main directly (T and U unrelated; merging the trunk, which has merged main, keeps it trunk-based), a HEAD main
+  already holds, and T == HEAD (the trunk holds all of HEAD — a branch it was cut from or merged, whose own commits
+  would get an empty range — or a branch just cut from it with no commits yet, measured from main until its first
+  commit). Commits the trunk holds are the trunk's: a branch partly merged into the trunk is measured from its last
+  merged commit, as a branch partly merged into main is today. The trunk is never consulted when HEAD is on the
+  trunk itself, `main` or `master` — read by `symbolic-ref`, through an in-progress rebase's `head-name`, without
+  regard to case — or unborn, so the trunk keeps its own fork point from main and main its HEAD~1 guard. It fails
+  closed everywhere else: a setting that names no local branch is `ErrTrunk` on every other branch, a hotfix cut
+  from main included (without the tip nothing can tell where a branch was cut from; `--base last-reviewed` exits 2
+  on it), a shallow clone with no merge base with the trunk is an error, and any other git failure or stall on the
+  way aborts, never falling back to main. Git config, not a flag, so the git hooks, the Stop gate and `status`
+  resolve the same fork point as the gate; the env var reaches a hook only if the process running it inherits it.
+  An explicit `--base` does not consult it for the reviewed diff, but `last-reviewed`, the incremental pr-ready
+  blocker scope and the branch scoping of findings and runs (`scope.Load`, through `ForkPoint`) always do; with an
+  unusable trunk `scope.Load` leaves the scope unknown, which puts everything in scope and fails toward blocking.
 - **Incremental review, `--base last-reviewed` (#176):** a reserved token for task-done, epic-ready, pr-ready and
   `record-lenses`; `review checkpoint --scope <s>` prints what it resolves to. `reviewstate.Checkpoint` derives it
   from the review-evidence markers in this checkout's `runs.jsonl` (no new state): the **nearest** head that is a

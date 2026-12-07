@@ -16,7 +16,7 @@ const TrunkConfigKey = "metareview.trunk"
 // TrunkEnv overrides TrunkConfigKey for one process tree. An empty value is no override.
 const TrunkEnv = "METAREVIEW_TRUNK"
 
-// ErrTrunk marks a configured trunk that cannot be used: not a branch name, or no local branch of that name. It is
+// ErrTrunk marks a configured trunk that cannot be used: no local branch of exactly that name. It is
 // an error rather than a fallback to main, because the fork point measured from the wrong trunk scopes the branch
 // wrong — too wide a range blocks on commits the branch never made, and `--base last-reviewed` finds no review that
 // reaches back that far.
@@ -73,40 +73,6 @@ func trunkTip(root string) (name, tip string, err error) {
 		source, name, name, ErrTrunk)
 }
 
-// trunkFor is the configured trunk HEAD may be measured from (trunkForHead), or "" when there is none — unset, or HEAD
-// on the trunk itself, main or master, or HEAD unborn.
-func trunkFor(root string) (string, error) {
-	head, err := git(root, "rev-parse", "HEAD")
-	if errors.Is(err, ErrTimeout) {
-		return "", err // a stall aborts; any other failure is an unborn HEAD
-	}
-	trunk, _, err := trunkForHead(root, head)
-	return trunk, err
-}
-
-// TrunkLabel names the branches HEAD's fork point is looked for on, for error text: "main or master", with the
-// configured trunk named first when it applies to HEAD (trunkFor). A trunk that cannot be used is still named — that
-// is the setting to fix.
-func TrunkLabel(root string) string {
-	name, source, err := configuredTrunk(root)
-	if err != nil || name == "" {
-		return "main or master"
-	}
-	if applies, err := trunkFor(root); err == nil && applies == "" {
-		return "main or master"
-	}
-	if source != TrunkEnv {
-		source = TrunkConfigKey
-	}
-	names := []string{name + " (" + source + ")"}
-	for _, branch := range []string{"main", "master"} {
-		if branch != name {
-			names = append(names, branch)
-		}
-	}
-	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
-}
-
 // trunkForHead is the configured trunk to measure HEAD from, or "" when there is none: unset, HEAD unborn (head ""),
 // or HEAD on the trunk itself, main or master. A trunk measures the branches cut from it, not the trunks: there,
 // resolution stays exactly what it is unconfigured (the trunk keeps its own fork point from main; main keeps its
@@ -115,8 +81,9 @@ func TrunkLabel(root string) string {
 // (HEAD is detached then, but the branch being rebased is still the one in hand), and without regard to case: on a
 // case-insensitive filesystem `git checkout Trunk` stands on trunk, and a false match only means "as unset".
 //
-// The setting is checked (Trunk) only where it would apply: a stale trunk — its branch deleted at the end of a sprint
-// — is an error on the branches it would measure, not on main, master or an unborn HEAD, which it never affects.
+// The setting is checked (trunkTip) on every other branch, a hotfix cut from main included: without the trunk's tip
+// nothing can tell where a branch was cut from. On main, master, the trunk itself or an unborn HEAD it is never
+// consulted, so a trunk deleted at the end of a sprint does not break main.
 func trunkForHead(root, head string) (trunk, tip string, err error) {
 	name, _, err := configuredTrunk(root)
 	if err != nil || name == "" || head == "" {

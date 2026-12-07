@@ -281,7 +281,7 @@ func TestLastReviewedFromAConfiguredTrunk(t *testing.T) {
 
 	// Unset: the fork point is main's, so the trunk-based review does not reach it.
 	if code, _, errOut := runCLI(t, root, nil, "review", "checkpoint", "--scope", "pr-ready"); code != 2 ||
-		!strings.Contains(errOut, "no passing pr-ready review") || !strings.Contains(errOut, "git config metareview.trunk <branch>") {
+		!strings.Contains(errOut, "no passing pr-ready review") || !strings.Contains(errOut, "(e.g. --base main)") {
 		t.Fatalf("unset: %d %q", code, errOut)
 	}
 	gitIn(t, root, "config", "metareview.trunk", "sprint1/integration")
@@ -314,13 +314,12 @@ func TestLastReviewedFromAConfiguredTrunk(t *testing.T) {
 		}
 	}
 
-	// A branch cut from the trunk with nothing of its own, in a repository with no main: no fork point, and the
-	// refusal names the trunk it was looked for on.
+	// Without main or master the trunk does not apply — it only refines a fork point from main — so a branch cut from
+	// it has no fork point, and the refusal is upstream's.
 	gitIn(t, root, "config", "metareview.trunk", "sprint1/integration")
-	gitIn(t, root, "checkout", "-q", "-b", "fresh", "sprint1/integration")
 	gitIn(t, root, "branch", "-q", "-D", "main")
 	if code, _, errOut := runCLI(t, root, nil, "review", "checkpoint", "--scope", "pr-ready"); code != 2 ||
-		!strings.Contains(errOut, "no local sprint1/integration (metareview.trunk), main or master") {
-		t.Fatalf("no fork point: %d %q", code, errOut)
+		!strings.Contains(errOut, "there is no local main or master") {
+		t.Fatalf("no main: %d %q", code, errOut)
 	}
 }

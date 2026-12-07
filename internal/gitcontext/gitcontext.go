@@ -332,20 +332,22 @@ func resolveBase(root, requestedBase string) (string, error) {
 // as "no fork point"; every other defaultBase error aborts.
 var errNoDefaultBase = errors.New("invalid git base: unable to resolve default base")
 
-// defaultBase is the base with no --base: the fork point from the configured trunk when HEAD was cut from it
-// (trunkForHead, trunkForkPoint), else the fork point from main, then master (forked=true), else HEAD~1
-// (forked=false) — on the default branch itself, or with neither branch. A configured trunk that cannot be used where
-// it applies is an error, never a fallback to main.
+// defaultBase is the base with no --base: the fork point from main, then master (forked=true), else HEAD~1
+// (forked=false) — on the default branch itself, or with neither branch — refined by the configured trunk for a
+// branch cut from it (trunkForHead, trunkForkPoint). A configured trunk that cannot be used is an error, never a
+// fallback to main.
 //
-// The trunk's fork point T is used only when it is nearer than main's fork point U on the same line — U an ancestor
-// of T — or when there is no fork point from main at all. Then T..HEAD is U..HEAD less the trunk's own commits: a
-// subset, never a range with commits the unconfigured one leaves out. Every other case is exactly the unconfigured
-// answer: a hotfix cut from main after the trunk left it (T an ancestor of U), a branch cut from the trunk that has
-// since merged main (T and U unrelated — T would pull main's merged commits, and the reviews recorded at them, into
-// the branch's range), a HEAD main already holds (U == HEAD). T == HEAD — the trunk holds all of HEAD — is never
-// used either: a branch the trunk was cut from or has merged would get an empty range over its own unreviewed
-// commits. A branch just cut from the trunk with no commits yet looks the same, so it too is measured from main —
-// wider — until its first commit.
+// The trunk's fork point T replaces main's fork point U only when U is an ancestor of T: T is then nearer on the same
+// line, and T..HEAD is U..HEAD less the commits the trunk holds — a subset, never a range with commits the
+// unconfigured one leaves out (reviews recorded at extra commits would count for the branch by commit identity). With
+// no fork point from main (no main or master; HEAD on the default branch) the trunk does not apply: without a known
+// default branch, T could take in that branch's merged commits. Every other case is exactly the unconfigured answer:
+// a hotfix cut from main after the trunk left it (T an ancestor of U), a branch cut from the trunk that has since
+// merged main (T and U unrelated), a HEAD main already holds (U == HEAD). T == HEAD — the trunk holds all of HEAD — is
+// never used: a branch the trunk was cut from or has merged would get an empty range over its own commits. A branch
+// just cut from the trunk with no commits yet looks the same, so it is measured from main until its first commit.
+// Commits the trunk holds are the trunk's: a branch partly merged into the trunk is measured from its last merged
+// commit, as a branch partly merged into main is today.
 func defaultBase(root string) (base string, forked bool, err error) {
 	// These two run BEFORE the loop, and discarding their errors undid the guard below twice
 	// over: a stuck git burned two more full deadlines before the abort could fire, and — worse —
@@ -378,13 +380,10 @@ func defaultBase(root string) (base string, forked bool, err error) {
 		}
 	}
 	base, forked, err = mainBase(root, head, branch)
-	if trunkBase == "" {
-		return base, forked, err
+	if trunkBase == "" || !forked {
+		return base, forked, err // the trunk only refines a fork point from main or master, never stands in for one
 	}
-	if err != nil && !errors.Is(err, errNoDefaultBase) {
-		return "", false, err
-	}
-	if forked && base != trunkBase {
+	if base != trunkBase {
 		nearer, err := IsAncestor(root, base, trunkBase)
 		if err != nil {
 			return "", false, err

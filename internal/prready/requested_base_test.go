@@ -75,18 +75,3 @@ func TestPRReadyIncrementalNeedsAUsableTrunk(t *testing.T) {
 		t.Fatalf("err = %v, want the missing trunk named", err)
 	}
 }
-
-// With no fork point, the incremental refusal names the configured trunk it looked for: here a branch with no commits
-// past the trunk, in a repository with no main.
-func TestPRReadyIncrementalNoForkPointNamesTheTrunk(t *testing.T) {
-	root := smallPRReadyRepo(t) // on feature, one commit past main
-	for _, args := range [][]string{{"branch", "sprint"}, {"config", gitcontext.TrunkConfigKey, "sprint"}, {"branch", "-D", "main"}} {
-		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("%v: %v %s", args, err, out)
-		}
-	}
-	_, err := Create(root, Options{Base: "HEAD", Incremental: true})
-	if err == nil || !strings.Contains(err.Error(), "no local sprint (metareview.trunk), main or master") {
-		t.Fatalf("err = %v, want the configured trunk named", err)
-	}
-}

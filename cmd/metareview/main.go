@@ -131,10 +131,9 @@ Usage:
 
   --base last-reviewed (task-done, epic-ready, pr-ready, record-lenses) reviews only what is new since the
   last passing review of that scope: the head printed by 'review checkpoint'.
-  With no --base, and for last-reviewed's fork point, the branch is measured from the trunk it forks from:
-  git config metareview.trunk <branch> (or METAREVIEW_TRUNK) names it for branches cut from it, else main or
-  master as before; a trunk that is not a local branch is an error on the branches it would
-  measure (never on main, master or the trunk itself).
+  With no --base, and for last-reviewed's fork point, a branch cut from the trunk git config metareview.trunk
+  <branch> (or METAREVIEW_TRUNK) names is measured from where it left that trunk, not from main or master; a
+  trunk that is not a local branch is an error everywhere but main, master and the trunk itself.
 
 Commands:
   setup --check              Detect repository mode and prerequisites without writing files
@@ -1005,7 +1004,7 @@ func resolveBaseToken(scope, base string) string {
 	}
 	exitOnErr(err)
 	if !forked {
-		_, _ = fmt.Fprintf(stderr, "--base %s: HEAD has no fork point — there is no local %s, or HEAD has no commits of its own past it (a detached main tip, a branch already in main) — so no review can be shown to cover the whole branch; pass an explicit --base\n", reviewstate.LastReviewedBase, gitcontext.TrunkLabel(root))
+		_, _ = fmt.Fprintf(stderr, "--base %s: HEAD has no fork point — there is no local main or master, or HEAD has no commits of its own past it (a detached main tip, a branch already in main) — so no review can be shown to cover the whole branch; pass an explicit --base\n", reviewstate.LastReviewedBase)
 		exit(2)
 	}
 	sha, ok, err := reviewstate.Checkpoint(root, scope, head, forkPoint, func(ancestor, descendant string) (bool, error) {
@@ -1018,7 +1017,7 @@ func resolveBaseToken(scope, base string) string {
 	})
 	exitOnErr(err)
 	if !ok {
-		hint := "e.g. --base main; if the branch forks from another trunk, name it with `git config metareview.trunk <branch>`"
+		hint := "e.g. --base main"
 		if trunk, _ := gitcontext.Trunk(root); trunk != "" { // a trunk is configured: name the commit itself
 			hint = "e.g. --base " + forkPoint + ", the fork point"
 		}

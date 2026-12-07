@@ -58,11 +58,16 @@ func TestForkPointFromAConfiguredTrunk(t *testing.T) {
 		t.Fatalf("with a same-named tag: ForkPoint = %s %v %v, want the branch's fork %s", got, ok, err, trunkFork)
 	}
 	r.git("tag", "-d", "sprint1/integration")
-	// With no main or master at all, the configured trunk still gives a fork point.
+	// With no main or master the trunk does not apply: it only refines a fork point from main. Without a known default
+	// branch, the trunk's fork point could take in that branch's merged commits, and the reviews recorded at them.
 	r.git("branch", "-q", "-D", "main")
-	if got, ok, err := ForkPoint(r.root); err != nil || !ok || got != trunkFork {
-		t.Fatalf("no main: ForkPoint = %s %v %v, want %s", got, ok, err, trunkFork)
-	}
+	assertAsUnset(t, r, "no main or master")
+	// One commit past the trunk, the trunk's fork point is HEAD~1 — the very commit the unconfigured fallback names —
+	// and still not a fork point: unset there is none.
+	r.git("checkout", "-q", "-b", "one", trunkFork)
+	r.write("o.go", "package p\n")
+	r.commit("one")
+	assertAsUnset(t, r, "one commit past the trunk, no main or master")
 }
 
 // The environment overrides the git config, and an empty value is no override.
@@ -443,35 +448,6 @@ func TestConfiguredTrunkFallsThroughWithoutAMergeBase(t *testing.T) {
 	}
 }
 
-// TrunkLabel names the branches the fork point is looked for on, for error text.
-func TestTrunkLabel(t *testing.T) {
-	r, _, _ := trunkRepo(t)
-	if got := TrunkLabel(r.root); got != "main or master" {
-		t.Fatalf("unset: %q", got)
-	}
-	r.git("config", TrunkConfigKey, "sprint1/integration")
-	if got := TrunkLabel(r.root); got != "sprint1/integration (metareview.trunk), main or master" {
-		t.Fatalf("set: %q", got)
-	}
-	r.git("checkout", "-q", "sprint1/integration")
-	if got := TrunkLabel(r.root); got != "main or master" {
-		t.Fatalf("on the trunk, the trunk is not looked for: %q", got)
-	}
-	r.git("checkout", "-q", "feat")
-	r.git("config", TrunkConfigKey, "gone")
-	if got := TrunkLabel(r.root); got != "gone (metareview.trunk), main or master" {
-		t.Fatalf("set to a missing branch, the label still names it: %q", got)
-	}
-	r.git("config", TrunkConfigKey, "main")
-	if got := TrunkLabel(r.root); got != "main (metareview.trunk) or master" {
-		t.Fatalf("set to main, main is named once: %q", got)
-	}
-	t.Setenv(TrunkEnv, "master")
-	if got := TrunkLabel(r.root); got != "master (METAREVIEW_TRUNK) or main" {
-		t.Fatalf("from the env: %q", got)
-	}
-}
-
 // In a shallow clone a missing merge base with the trunk means the history is cut off, not unrelated: an error, as it
 // is for an explicit --base, never a quiet fall-through to HEAD~1.
 func TestAShallowCloneWithoutTheTrunksForkPointIsAnError(t *testing.T) {
@@ -588,15 +564,5 @@ func TestTheTrunkIsMeasuredFromItsListedCommit(t *testing.T) {
 	}
 	if len(mergeBases) == 0 || mergeBases[0] != "cafecafe" {
 		t.Fatalf("merge-bases = %v, want the trunk measured from its listed commit first", mergeBases)
-	}
-}
-
-// A stall reading HEAD for the error text's label aborts there rather than reading as an unborn HEAD.
-func TestTrunkForAbortsOnAStall(t *testing.T) {
-	installFakeGit(t, func(_ string, args ...string) (string, error) {
-		return "", fmt.Errorf("stalled: %w", ErrTimeout)
-	})
-	if _, err := trunkFor("root"); !errors.Is(err, ErrTimeout) {
-		t.Fatalf("err = %v, want ErrTimeout", err)
 	}
 }
