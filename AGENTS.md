@@ -76,11 +76,13 @@ instead of working around it:
   to grant it. `--by` is audit metadata, not authentication: it records who claims to have acted, and a
   local CLI cannot verify that. Enforce the boundary with whatever authenticates actors in your
   environment when it matters.
-- As the agent driving a run, always request under your own name (`--by "<agent name>"`). Without `--by` the actor
-  is the checkout's git `user.email`, often the human's, and a request filed in the human's name is one that human can
-  never grant. A pending request can't be re-filed under any name; the refusal names its way out. Never grant, not
-  even in a human's name, and never with a defaulted `--by`: a grant with no request is accepted but recorded as self-served (§9.7 of
-  `docs/specs/2026-08-31-pins-and-bug-class.md`). See USAGE.md, "Who requests, who grants", or `metareview override --help`.
+- As the agent driving a run, always request under your own name (`--by "<agent name>"`). Without `--by` the actor is
+  the checkout's git `user.email`, often the human's, and a request filed in the human's name is one that human can
+  never grant. A pending request can't be re-filed under any name; the refusal names its way out. For a blocker of an
+  ESCALATED run, pass `--escalation <run-id>`: a grant of a request without it lifts nothing. Never grant, not even in
+  a human's name, and never with a defaulted `--by`: a grant with no request is accepted but recorded as self-served
+  (§9.7 of `docs/specs/2026-08-31-pins-and-bug-class.md`). See USAGE.md, "Who requests, who grants", or
+  `metareview override --help`.
 
 A blocker that exists only in a committed review log (no local ledger row) can be overridden too: the command
 imports it, with the other blockers of the logs that list it (#188). An ID found nowhere exits 1. An abandoned FSM run is closed the same way: `override request|grant <run-id>` (#179).

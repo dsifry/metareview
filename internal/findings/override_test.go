@@ -925,9 +925,10 @@ func TestAClosedFindingRefusalStaysPlain(t *testing.T) {
 }
 
 // A request that a fix then closed (fixed, its requester and escalation kept) is no longer pending: the requester's
-// grant is still refused, and the refusal names the grant by someone else plus, conditionally, the re-file a closed
-// row allows — so an agent refused on its own request is not told it may grant after re-filing.
-func TestTheRequesterRefusalOnAFixedRequestNamesTheGrantAndTheRefile(t *testing.T) {
+// grant is still refused, and the refusal names only the grant by someone else (and points at override --help). It
+// carries no re-file recipe: the refused actor may be the agent itself, and a recipe ending in "you can then grant
+// it" would coach it toward granting its own lift.
+func TestTheRequesterRefusalOnAFixedRequestNamesOnlyTheGrant(t *testing.T) {
 	root := t.TempDir()
 	row := openBlocker("mrvf-1")
 	row.Status, row.FixedInRunID = "fixed", "mrv-run-2"
@@ -937,11 +938,8 @@ func TestTheRequesterRefusalOnAFixedRequestNamesTheGrantAndTheRefile(t *testing.
 	if err == nil {
 		t.Fatal("the requester cannot grant")
 	}
-	// The row still carries a lift request (--escalation), so the refusal also names, conditionally, the re-file path a
-	// closed row allows: if an agent filed it under the refused person's name, the agent re-files and that person grants.
-	checkMessage(t, err, []string{"someone other than orchestrator",
-		"If an agent filed this request under your name, it can re-file the lift under its own --by", "and you can then grant it"},
-		[]string{"cannot be re-filed", "--previous-run", "moves on", "the person this request names"})
+	checkMessage(t, err, []string{"someone other than orchestrator", "metareview override --help"},
+		[]string{"cannot be re-filed", "--previous-run", "moves on", "re-file the lift", "you can then grant"})
 }
 
 // GrantOverrideDetail reports, from the very row it granted, whether no request is on record for it — the grant the
@@ -1044,7 +1042,7 @@ func TestPendingRefusalsFlattenTheRequester(t *testing.T) {
 }
 
 // A superseded freshness row that kept its --escalation request is not pending: the requester's grant is refused with
-// the grant by someone else and the conditional re-file — nothing about a pending request or fresh evidence.
+// only the grant by someone else — nothing about a pending request, fresh evidence or a re-file recipe.
 func TestTheRequesterRefusalOnASupersededFreshnessRequestIsNotPending(t *testing.T) {
 	root := t.TempDir()
 	row := openBlocker("mrvf-1")
@@ -1055,8 +1053,8 @@ func TestTheRequesterRefusalOnASupersededFreshnessRequestIsNotPending(t *testing
 	if err == nil {
 		t.Fatal("the requester cannot grant")
 	}
-	checkMessage(t, err, []string{"someone other than orchestrator", "it can re-file the lift under its own --by"},
-		[]string{"cannot be re-filed", "--mutation-report", "pending"})
+	checkMessage(t, err, []string{"someone other than orchestrator"},
+		[]string{"cannot be re-filed", "--mutation-report", "pending", "re-file the lift"})
 }
 
 // The requester's refused grant on a PENDING request that carries --escalation says it cannot be re-filed, and never
@@ -1071,5 +1069,5 @@ func TestTheRequesterRefusalOnAPendingEscalationRequestOffersNoRefile(t *testing
 	if err == nil {
 		t.Fatal("the requester cannot grant")
 	}
-	checkMessage(t, err, []string{"cannot be re-filed under any name"}, []string{"it can re-file the lift"})
+	checkMessage(t, err, []string{"cannot be re-filed under any name"}, []string{"re-file the lift"})
 }
