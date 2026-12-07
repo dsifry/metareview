@@ -862,8 +862,9 @@ func TestAPendingRefusalNamesEachRowKindsOwnWayOut(t *testing.T) {
 	checkMessage(t, pendingRefusal(t, fixed, nil),
 		[]string{"someone other than Pat Human", "already fixed", "lift the hard stop named by mrv-run-1 escalated",
 			"only if that text is the run's ID", "only a grant does that",
-			"A fresh gate run at a commit later than the one that fixed it closes this request as fixed again if mrv-run-1",
-			"otherwise a --previous-run chain naming mrv-run-1 does"},
+			"A fresh gate run at a commit later than the one that fixed it closes the row as fixed again if mrv-run-1 or a later attempt in its chain escalated",
+			"otherwise a --previous-run chain naming mrv-run-1 does",
+			"The old request stays on record"},
 		[]string{"--previous-run <run-id>", "supersedes", "--mutation-report", "\n", "every blocker its log lists"})
 	// An imported fixed row (#188) is never closed by the reset: only a --previous-run chain naming its run.
 	importedFixed := fixed
@@ -935,7 +936,10 @@ func TestTheRequesterRefusalOnAFixedRequestNamesOnlyTheGrant(t *testing.T) {
 	if err == nil {
 		t.Fatal("the requester cannot grant")
 	}
-	checkMessage(t, err, []string{"someone other than orchestrator"}, []string{"re-filed", "--previous-run", "moves on"})
+	// The row still carries a lift request (--escalation), so the refusal also names the re-file path a closed row
+	// allows: the agent files the lift afresh under its own --by, and the person this request names can then grant it.
+	checkMessage(t, err, []string{"someone other than orchestrator", "the agent re-files the lift under its own --by",
+		"then the person this request names can grant it"}, []string{"re-filed", "--previous-run", "moves on"})
 }
 
 // GrantOverrideDetail reports, from the very row it granted, whether no request is on record for it — the grant the
