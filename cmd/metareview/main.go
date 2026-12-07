@@ -115,6 +115,7 @@ Usage:
   metareview override request <finding-id> --reason "<text>" [--by <who>] [--escalation "<text>"]
   metareview override grant <finding-id> --reason "<text>" [--by <who>]
   metareview override list [--pending]
+  metareview override --help                 (who requests, who grants, and why)
   metareview session bind <session-id> <worktree-path> | resolve [<session-id>] | unbind <session-id>
   metareview context build <path>
   metareview context diff [--base <ref>]
@@ -147,7 +148,7 @@ Commands:
   override grant             Acknowledge a process exception from outside the workflow (stops blocking); a
                              human grants under their own name, never the requester
   override list              List process exceptions; --pending exits 1 while any are unacknowledged
-                             (metareview override --help: who requests, who grants, and why)
+  override --help            Who requests, who grants, and why
   session bind|resolve|unbind
                              Point a host session's Stop hook at the worktree its work is in
   context build <path>       Build a Markdown context pack for an artifact
@@ -1303,8 +1304,11 @@ func handleOverride(args []string) {
 		_, _ = fmt.Fprintln(stderr, "Usage: metareview override request|grant|list")
 		exit(2)
 	}
-	// Like `review … --help`: before this, `override grant --help` took "--help" as the finding ID.
-	if slices.ContainsFunc(args, func(a string) bool { return a == "--help" || a == "-h" }) {
+	// Help only where a command or an ID goes (before this, `override grant --help` took "--help" as the finding ID):
+	// never an option's value, which would skip the request or grant with exit 0, and never after `list`, whose unknown
+	// options exit 2 so that a CI check on `list --pending` cannot be turned green.
+	isHelp := func(arg string) bool { return arg == "--help" || arg == "-h" }
+	if isHelp(args[0]) || (args[0] == "request" || args[0] == "grant") && len(args) > 1 && isHelp(args[1]) {
 		_, _ = fmt.Fprint(stdout, overrideHelp)
 		return
 	}
@@ -1388,25 +1392,21 @@ func handleOverride(args []string) {
 			}
 			return
 		}
-		exitOnErr(findings.GrantOverride(root, id, findings.OverrideGrant{By: by, Reason: reason, Now: now, Subject: subject}))
+		detail, err := findings.GrantOverrideDetail(root, id, findings.OverrideGrant{By: by, Reason: reason, Now: now, Subject: subject})
+		exitOnErr(err)
 		_, _ = fmt.Fprintf(stdout, "%s: override granted by %s\n", id, by)
-		noteUnrequestedGrant(root, id)
+		if defaulted {
+			_, _ = fmt.Fprintf(stderr, "note: --by defaulted to git user.email (%s), so this grant is recorded in that person's name. "+
+				"Only they should run it: the grant comes from a human, or an authority explicitly designated as one, never the agent driving the run.\n", by)
+		}
+		if detail.Unrequested {
+			_, _ = fmt.Fprintln(stderr, "note: no request is on record for this grant, so post-merge learning flags it as a self-served "+
+				"override (§9.7). The recommended flow is an agent's `override request` under its own --by, then a human's grant "+
+				"(metareview override --help).")
+		}
 	default:
 		_, _ = fmt.Fprintln(stderr, "Usage: metareview override request|grant|list")
 		exit(2)
-	}
-}
-
-// noteUnrequestedGrant says, when it happens, that a grant had no request before it: the grant is accepted (a human
-// may override directly), but the §9.7 trajectory monitor reads it as a self-served override.
-func noteUnrequestedGrant(root, id string) {
-	records, _ := findings.ListOverrides(root)
-	for _, record := range records {
-		if record.ID == id && record.Status == findings.StatusOverridden && record.OverrideRequestedBy == "" {
-			_, _ = fmt.Fprintln(stderr, "note: no request preceded this grant, so post-merge learning flags it as a self-served "+
-				"override (§9.7). The recommended flow is an agent's `override request` under its own --by, then a human's grant.")
-			break
-		}
 	}
 }
 
@@ -1420,12 +1420,18 @@ Usage:
   metareview override grant   <finding-id|run-id> --reason "<text>" [--by <who>]
   metareview override list [--pending]
 
-Requester and granter are separate roles (§4.1 and §9.7 of docs/specs/2026-08-31-pins-and-bug-class.md):
+Requester and granter are separate roles:
   request  Whoever is driving the run, an agent included, files the request under its OWN name. Without --by,
            the actor is this checkout's git config user.email, which in a human's checkout is the human's.
            A request keeps the finding blocking, and override list --pending exits 1 while it waits.
-  grant    The acknowledgement, from outside the workflow: a human, under THEIR own name. The actor that
-           requested an override is refused if it tries to grant it.
+  grant    The acknowledgement, from outside the workflow, under the granter's own name: a human, or an
+           authority explicitly designated as one; never the agent driving the run. The CLI refuses a grant by
+           the requester.
+
+Why: --by is audit metadata, not authentication. §4.1 of docs/specs/2026-08-31-pins-and-bug-class.md left the
+grant self-servable, to be tightened only if abused, so the separation of roles is what makes an override
+two-party. That spec's §9.7 trajectory monitor is the abuse detector: post-merge learning flags an override as
+self-served when its requester and granter are the same actor, or when it was granted with no request.
 
 Recommended flow:
   1. The agent:  metareview override request <id> --by "<agent name>" --reason "<why the workflow was exited>"
@@ -1434,11 +1440,11 @@ Recommended flow:
 Pitfalls:
   - Never file a request in a human's name: that human can then never grant it.
   - A pending request cannot be re-filed, under any name. Its ways out are a grant by someone other than its
-    requester, or a fix that a --previous-run chain records (for an abandoned run: once the run moves on).
-  - A grant with no request is accepted, but post-merge learning flags it as a self-served override (§9.7), as
-    it does any override whose requester and granter are the same actor. An agent never grants.
-
---by is audit metadata, not authentication: it records who claims to have acted.
+    requester, or the row closing on its own: fix the finding and re-run its gate, with --previous-run <run-id>
+    if that run did not escalate, or as a fresh run at a new commit (a new head) if it did. (A mutation-freshness
+    row closes on fresh --mutation-report evidence; an abandoned run's closure once the run moves on.)
+  - A grant with no request is accepted, but it is recorded as self-served (§9.7). The agent driving the run
+    never grants, not even in a human's name.
 `
 
 func printOverride(record findings.Record) {

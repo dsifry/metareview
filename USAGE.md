@@ -252,11 +252,16 @@ exceptions separately from resolutions.
 
 ### Who requests, who grants
 
-Requester and granter are separate roles. The CLI refuses a grant by the actor that requested it (§4.1 of
-[the pins & bug-class spec](docs/specs/2026-08-31-pins-and-bug-class.md)), and post-merge learning's trajectory
-monitor (§9.7) flags any override that was not the work of two actors as **self-served**: one whose requester and
-granter are the same, or a grant with no request before it. The CLI accepts a grant with no request, because a human
-may override directly, but the monitor still flags it. The recommended flow:
+Requester and granter are separate roles. Whoever drives the run, an agent included, **requests**. The **grant** is
+the acknowledgement from outside the workflow: a human, or an authority explicitly designated as one (say, a CI job
+with restricted credentials), never the agent driving the run. The CLI refuses a grant by the actor that requested it.
+
+Why: `--by` is audit metadata, not authentication. §4.1 of
+[the pins & bug-class spec](docs/specs/2026-08-31-pins-and-bug-class.md) left the grant self-servable, to be tightened
+only if abused, so the separation of roles is what makes an override two-party. That spec's §9.7 trajectory monitor
+is the abuse detector: post-merge learning flags an override as **self-served** when its requester and granter are the
+same actor, or when it was granted with no request. The CLI accepts a grant with no request, because a human may
+override directly, but the monitor still flags it. The recommended flow:
 
 ```bash
 # 1. The agent driving the run requests, under its OWN name.
@@ -269,15 +274,24 @@ Pitfalls:
 
 - **Don't file a request in a human's name.** That human can then never grant it. Without `--by`, the actor is the
   checkout's `git config user.email`, which in a human's checkout is the human's, so an agent passes its own `--by`.
-  The CLI prints a note when `--by` was defaulted.
-- **A pending request can't be re-filed, under any name**: `finding … is override-pending, not open`. Its ways out
-  are a grant by someone other than its requester, or a fix that a `--previous-run` chain records, which closes it as
-  fixed. For an abandoned run's closure, a fresh request is taken once the run moves on.
-- **An agent never grants**, not even in a human's name. A grant with no request is accepted, but it is recorded as
-  self-served, and the CLI prints a note saying so.
+  The CLI prints a note when `--by` was defaulted, on a request or a grant.
+- **A pending request can't be re-filed, under any name**: `finding … is override-pending, not open`. Its ways out:
+  - a grant by someone other than its requester;
+  - or the row closing on its own: fix the finding and re-run its gate, with `--previous-run <run-id>` if that run did
+    not escalate, or as a fresh run at a new commit (a new head) if it did (`--previous-run` is refused once a run has
+    escalated, and the fresh run at a new head resets the escalated chain). A run that no longer raises the finding
+    closes it as fixed;
+  - a mutation-freshness row instead closes when a gate run with fresh `--mutation-report` evidence no longer raises it,
+    and pr-ready's "Unresolved review blockers" summary when a pr-ready run no longer raises it;
+  - a request to lift the escalation of an already-fixed finding is lifted only by a grant;
+  - an abandoned run's closure takes a fresh request once the run moves on.
 
-`--by` is audit metadata, not authentication. These rules stop the accidental case, not an actor that misreports
-itself. `metareview override --help` prints this summary.
+  The refusal names the way out for the row in hand.
+- **The agent driving the run never grants**, not even in a human's name. A grant with no request is accepted, but it
+  is recorded as self-served, and the CLI prints a note saying so.
+
+These rules stop the accidental case, not an actor that misreports itself. `metareview override --help` prints this
+summary.
 
 The same commands close an **abandoned FSM run** that should no longer block: pass the run's ID in place of a
 finding ID (`metareview override request <run-id> …`, then another actor's `grant`). A request alone leaves the run
