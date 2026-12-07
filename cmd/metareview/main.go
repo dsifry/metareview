@@ -131,9 +131,10 @@ Usage:
 
   --base last-reviewed (task-done, epic-ready, pr-ready, record-lenses) reviews only what is new since the
   last passing review of that scope: the head printed by 'review checkpoint'.
-  With no --base, and for last-reviewed's fork point, a branch cut from the trunk git config metareview.trunk
-  <branch> (or METAREVIEW_TRUNK) names is measured from where it left that trunk, not from main or master; a
-  trunk that is not a local branch is an error everywhere but main, master and the trunk itself.
+  With no --base, and for last-reviewed's fork point, main's (or master's) fork point is narrowed to where a branch
+  left the trunk git config metareview.trunk <branch> (or METAREVIEW_TRUNK) names, for a branch cut from it; with
+  no main or master it does not apply (USAGE.md lists the cases). A trunk that is not a local branch is an error
+  everywhere but main, master and the trunk itself.
 
 Commands:
   setup --check              Detect repository mode and prerequisites without writing files

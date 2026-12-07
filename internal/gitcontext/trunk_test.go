@@ -97,7 +97,10 @@ func TestTrunkEnvironmentOverridesConfig(t *testing.T) {
 // unsetResolution is the default base and fork point with the setting unset, for comparing against configured runs.
 func unsetResolution(t *testing.T, r *repo) (base, fork string, forked bool) {
 	t.Helper()
-	t.Setenv(TrunkEnv, "")
+	if env, ok := os.LookupEnv(TrunkEnv); ok { // cleared for this call only, so a caller's env-configured trunk survives
+		_ = os.Unsetenv(TrunkEnv)
+		defer func() { _ = os.Setenv(TrunkEnv, env) }()
+	}
 	saved := strings.TrimSpace(gitOut(r, "config", "--get", TrunkConfigKey))
 	if saved != "" {
 		r.git("config", "--unset", TrunkConfigKey)
@@ -239,7 +242,7 @@ func TestATrunkMeasuresOnlyBranchesCutFromIt(t *testing.T) {
 	r.write("l.go", "package p\n")
 	r.commit("late")
 	if got, ok, err := ForkPoint(r.root); err != nil || !ok || got != merged {
-		t.Fatalf("cut from a trunk that merged main: ForkPoint = %s %v %v, want %s (not main's tip %s)", got, ok, err, merged, mainTip)
+		t.Fatalf("cut from a trunk that merged main: ForkPoint = %s %v %v, want %s (not main's earlier tip %s)", got, ok, err, merged, mainTip)
 	}
 }
 
@@ -328,6 +331,9 @@ func TestAMissingTrunkIsAnError(t *testing.T) {
 	// On main a stale trunk is never consulted — it could not affect main's range — so main resolves as unset.
 	r.git("checkout", "-q", "main")
 	assertAsUnset(t, r, "on main with a missing trunk")
+	r.git("branch", "-q", "-m", "main", "master")
+	assertAsUnset(t, r, "on master with a missing trunk")
+	r.git("branch", "-q", "-m", "master", "main")
 	r.git("checkout", "-q", "feat")
 	t.Setenv(TrunkEnv, "nope")
 	if _, err := Trunk(r.root); !errors.Is(err, ErrTrunk) || !strings.Contains(err.Error(), TrunkEnv) {
@@ -430,8 +436,8 @@ func failOn(token string, err error) func(args []string) (string, error, bool) {
 	}
 }
 
-// A trunk tried first still falls through to main when HEAD shares no history with it, and on main, main's own
-// empty-range guard still applies.
+// A trunk HEAD shares no history with narrows nothing: the fork point is main's, and on main, main's own empty-range
+// guard still applies.
 func TestConfiguredTrunkFallsThroughWithoutAMergeBase(t *testing.T) {
 	r, mainFork, _ := trunkRepo(t)
 	r.git("checkout", "-q", "--orphan", "island")

@@ -684,10 +684,10 @@ func IsAncestor(root, ancestor, descendant string) (bool, error) {
 	return err == nil, err
 }
 
-// ForkPoint returns where HEAD forked from the configured trunk when it was cut from it, else from main or master
-// (defaultBase), and false when there is no such point (HEAD is on the default branch or reachable from it, or no
-// candidate exists) — the default base's HEAD~1 fallback, or HEAD itself, is never a fork point. On the trunk itself
-// it is the trunk's own fork point from main, as unconfigured. A stall, an unusable configured trunk (ErrTrunk) or a git
+// ForkPoint returns where HEAD forked from main or master, narrowed to where it left the configured trunk when it was
+// cut from it (defaultBase), and false when there is no such point (HEAD is on the default branch or reachable from
+// it, or neither main nor master exists — a trunk never stands in for them) — the default base's HEAD~1 fallback, or
+// HEAD itself, is never a fork point. On the trunk itself it is the trunk's own fork point from main, as unconfigured. A stall, an unusable configured trunk (ErrTrunk) or a git
 // failure on the trunk's path is an error, not "no fork point"; mainBase's own handling of other git failures is
 // upstream's, unchanged (a failing merge-base with main is "no candidate").
 func ForkPoint(root string) (string, bool, error) {
