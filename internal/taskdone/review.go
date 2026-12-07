@@ -21,6 +21,7 @@ import (
 	"github.com/dsifry/metareview/internal/rollback"
 	"github.com/dsifry/metareview/internal/runchain"
 	"github.com/dsifry/metareview/internal/shardpack"
+	"github.com/dsifry/metareview/internal/shardreview"
 	"github.com/dsifry/metareview/internal/state"
 	"github.com/dsifry/metareview/internal/tasksource"
 )
@@ -153,11 +154,9 @@ func Create(root, target string, options Options) (Result, error) {
 	if report.Capabilities.Beads || report.Capabilities.Metaswarm {
 		gateEffect = "gate"
 	}
-	packWriter := options.ShardWriter
-	if packWriter == nil {
-		packWriter = shardpack.New(shardpack.OSDeps())
-	}
-	manifest, aggregate, err := ingestShardResults(root, packWriter, shardPlan, profile, task, options)
+	packWriter := shardreview.WriterOr(options.ShardWriter)
+	shardTarget := shardreview.Target{Scope: "task-done", ID: task.ID, Record: map[string]string{"type": taskTargetType(task), "id": task.ID}, Arg: target}
+	manifest, aggregate, err := shardreview.Ingest(root, packWriter, shardTarget, shardPlan, profile, options.ShardResultPaths, options.CrossShardResultPaths)
 	if err != nil {
 		return Result{}, err
 	}
@@ -165,7 +164,7 @@ func Create(root, target string, options Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	reviewerCtx := reviewerContext(task, reviewGit, profile, knowledgeContext, evidenceText, manifestContext(manifest, aggregate))
+	reviewerCtx := reviewerContext(task, reviewGit, profile, knowledgeContext, evidenceText, shardreview.Context(manifest, aggregate))
 	reviewerCtx.Mutation = mutationContext
 	// Build B: require a real adjudicated lens review over THIS head (see internal/reviewstate).
 	reviewerCtx.RequireLenses = reviewstate.RequireAdjudicatedReview()
@@ -182,27 +181,9 @@ func Create(root, target string, options Options) (Result, error) {
 	targetRecord := map[string]string{"type": taskTargetType(task), "id": task.ID}
 	run := findings.Run{ID: runID, Scope: "task-done", Target: targetRecord, RepoRoot: root, GitHead: git.HeadSHA}
 
-	packDir := ""
-	packRollback := func() error { return nil }
-	if len(shardPlan.Shards) > 0 {
-		packDir = shardpack.Dir(root, "task-done", task.ID, shardPlan.PlanHash)
-		packRollback, err = packWriter.Write(root, shardPlan, shardpack.Header{
-			Scope:    "task-done",
-			TargetID: task.ID,
-			Target:   target,
-			Base:     reviewGit.BaseSHA,
-			Head:     reviewGit.HeadSHA,
-			Budget:   contextprofile.DefaultMaxBytesPerShard,
-		}, reviewGit.BranchFiles)
-		if err != nil {
-			// Write can fail after the new pack set is already in place; the
-			// rollback it returns restores the previous set, so run it rather
-			// than leaving the failed run's packs behind.
-			if packRollback != nil {
-				_ = packRollback()
-			}
-			return Result{}, err
-		}
+	packDir, packRollback, err := shardreview.WritePacks(root, packWriter, shardTarget, shardPlan, reviewGit.BaseSHA, reviewGit.HeadSHA, reviewGit.BranchFiles)
+	if err != nil {
+		return Result{}, err
 	}
 
 	result := Result{RunID: runID, ReviewRel: reviewRel, ContextRel: contextRel}
@@ -298,56 +279,10 @@ func Create(root, target string, options Options) (Result, error) {
 		}
 		return Result{}, err
 	}
-	if len(shardPlan.Shards) > 0 {
-		// The run is already recorded on disk. Pruning obsolete packs and collecting
-		// superseded results are housekeeping: their failure must not discard the run
-		// identifiers the caller needs.
-		_ = packWriter.Prune(root, "task-done", task.ID, shardPlan.PlanHash)
-		// Superseded result files are collected only once the gate has passed, so a
-		// failing run never destroys the record it was judged on.
-		if !result.Blocking {
-			_ = packWriter.GC(root, "task-done", task.ID, shardPlan)
-		}
-	}
+	// The run is already recorded on disk: pruning obsolete packs and collecting superseded results are
+	// housekeeping, whose failure must not discard the run identifiers the caller needs.
+	shardreview.Housekeep(root, packWriter, shardTarget, shardPlan, result.Blocking)
 	return result, nil
-}
-
-// ingestShardResults discovers the result files for this task and aggregates
-// them into the review manifest the gate and the context pack both read.
-func ingestShardResults(root string, writer shardpack.Writer, plan contextprofile.ShardPlan, profile contextprofile.Profile, task tasksource.Source, options Options) (reviewmanifest.Manifest, reviewmanifest.AggregateResult, error) {
-	explicit := append(append([]string{}, options.ShardResultPaths...), options.CrossShardResultPaths...)
-	found := shardpack.Found{}
-	if len(plan.Shards) > 0 || len(explicit) > 0 {
-		discovered, err := writer.Discover(root, "task-done", task.ID, plan, explicit)
-		if err != nil {
-			return reviewmanifest.Manifest{}, reviewmanifest.AggregateResult{}, err
-		}
-		found = discovered
-	}
-	manifest := reviewmanifest.Build(reviewmanifest.Input{
-		Scope:             "task-done",
-		Target:            map[string]string{"type": taskTargetType(task), "id": task.ID},
-		Profile:           profile,
-		ShardPlan:         plan,
-		PathDispositions:  reviewmanifest.GeneratedPathDispositions(profile.GeneratedExcludedFiles),
-		ShardResults:      found.Shards,
-		CrossShardResult:  found.CrossShard,
-		IgnoredResults:    found.Ignored,
-		UnreadableResults: found.Unreadable,
-	})
-	return manifest, reviewmanifest.Aggregate(manifest), nil
-}
-
-func manifestContext(manifest reviewmanifest.Manifest, aggregate reviewmanifest.AggregateResult) reviewers.ManifestContext {
-	return reviewers.ManifestContext{
-		Present:       len(manifest.ShardResults) > 0 || manifest.CrossShardResult != nil,
-		Verdict:       aggregate.Verdict,
-		Blockers:      aggregate.Blockers,
-		ShardCount:    aggregate.ShardCount,
-		ShardsCovered: aggregate.ShardsCovered,
-		CrossShard:    aggregate.CrossShard,
-		PlanHash:      aggregate.PlanHash,
-	}
 }
 
 func reviewerContext(task tasksource.Source, git gitcontext.Context, profile contextprofile.Profile, knowledgeContext knowledge.Context, evidenceText string, manifest reviewers.ManifestContext) reviewers.Context {

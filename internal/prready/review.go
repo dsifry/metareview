@@ -30,6 +30,7 @@ import (
 	"github.com/dsifry/metareview/internal/rollback"
 	"github.com/dsifry/metareview/internal/runchain"
 	"github.com/dsifry/metareview/internal/shardpack"
+	"github.com/dsifry/metareview/internal/shardreview"
 	"github.com/dsifry/metareview/internal/state"
 	"github.com/dsifry/metareview/internal/version"
 )
@@ -354,11 +355,9 @@ func Create(root string, options Options) (Result, error) {
 	}
 	// Packs are written before the review body so the context pack can name them,
 	// and are undone by packRollback if anything later in the run fails.
-	packWriter := options.ShardWriter
-	if packWriter == nil {
-		packWriter = shardpack.New(shardpack.OSDeps())
-	}
-	manifest, aggregate, err := ingestShardResults(root, packWriter, shardPlan, profile, analysisGit, options)
+	packWriter := shardreview.WriterOr(options.ShardWriter)
+	shardTarget := shardreview.Target{Scope: "pr-ready", ID: shardTargetID(analysisGit), Record: targetRecord}
+	manifest, aggregate, err := shardreview.Ingest(root, packWriter, shardTarget, shardPlan, profile, options.ShardResultPaths, options.CrossShardResultPaths)
 	if err != nil {
 		return Result{}, err
 	}
@@ -366,7 +365,7 @@ func Create(root string, options Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	reviewerCtx := reviewerContext(analysisGit, profile, knowledgeContext, blockingReviewLogs, evidenceText, prEvidence, ghCtx, options.IncludeWorkingTree, dirtyFiles, manifestContext(manifest, aggregate))
+	reviewerCtx := reviewerContext(analysisGit, profile, knowledgeContext, blockingReviewLogs, evidenceText, prEvidence, ghCtx, options.IncludeWorkingTree, dirtyFiles, shardreview.Context(manifest, aggregate))
 	// Build B: require a real adjudicated lens review over THIS head (the deterministic checks above are not a
 	// review). Resolve the review-evidence marker the FSM review-loop records; RunPRReady blocks when it is
 	// missing/not-clean unless the mechanical-pass escape is set.
@@ -417,26 +416,9 @@ func Create(root string, options Options) (Result, error) {
 	}
 	run := findings.Run{ID: runID, Scope: "pr-ready", Target: targetRecord, RepoRoot: root, GitHead: git.HeadSHA}
 
-	packDir := ""
-	packRollback := func() error { return nil }
-	if len(shardPlan.Shards) > 0 {
-		packDir = shardpack.Dir(root, "pr-ready", shardTargetID(analysisGit), shardPlan.PlanHash)
-		packRollback, err = packWriter.Write(root, shardPlan, shardpack.Header{
-			Scope:    "pr-ready",
-			TargetID: shardTargetID(analysisGit),
-			Base:     analysisGit.BaseSHA,
-			Head:     analysisGit.HeadSHA,
-			Budget:   contextprofile.DefaultMaxBytesPerShard,
-		}, analysisGit.BranchFiles)
-		if err != nil {
-			// Write can fail after the new pack set is already in place; the
-			// rollback it returns restores the previous set, so run it rather
-			// than leaving the failed run's packs behind.
-			if packRollback != nil {
-				_ = packRollback()
-			}
-			return Result{}, err
-		}
+	packDir, packRollback, err := shardreview.WritePacks(root, packWriter, shardTarget, shardPlan, analysisGit.BaseSHA, analysisGit.HeadSHA, analysisGit.BranchFiles)
+	if err != nil {
+		return Result{}, err
 	}
 
 	result := Result{RunID: runID, ReviewRel: reviewRel, ContextRel: contextRel, Reused: hasReusableVerdict}
@@ -578,56 +560,10 @@ func Create(root string, options Options) (Result, error) {
 		}
 		return Result{}, err
 	}
-	if len(shardPlan.Shards) > 0 {
-		// The run is already recorded on disk. Pruning obsolete packs and collecting
-		// superseded results are housekeeping: their failure must not discard the run
-		// identifiers the caller needs.
-		_ = packWriter.Prune(root, "pr-ready", shardTargetID(analysisGit), shardPlan.PlanHash)
-		// Superseded result files are collected only once the gate has passed, so a
-		// failing run never destroys the record it was judged on.
-		if !result.Blocking {
-			_ = packWriter.GC(root, "pr-ready", shardTargetID(analysisGit), shardPlan)
-		}
-	}
+	// The run is already recorded on disk: pruning obsolete packs and collecting superseded results are
+	// housekeeping, whose failure must not discard the run identifiers the caller needs.
+	shardreview.Housekeep(root, packWriter, shardTarget, shardPlan, result.Blocking)
 	return result, nil
-}
-
-// ingestShardResults discovers the result files for this target and aggregates
-// them into the review manifest the gate and the context pack both read.
-func ingestShardResults(root string, writer shardpack.Writer, plan contextprofile.ShardPlan, profile contextprofile.Profile, git gitcontext.Context, options Options) (reviewmanifest.Manifest, reviewmanifest.AggregateResult, error) {
-	explicit := append(append([]string{}, options.ShardResultPaths...), options.CrossShardResultPaths...)
-	found := shardpack.Found{}
-	if len(plan.Shards) > 0 || len(explicit) > 0 {
-		discovered, err := writer.Discover(root, "pr-ready", shardTargetID(git), plan, explicit)
-		if err != nil {
-			return reviewmanifest.Manifest{}, reviewmanifest.AggregateResult{}, err
-		}
-		found = discovered
-	}
-	manifest := reviewmanifest.Build(reviewmanifest.Input{
-		Scope:             "pr-ready",
-		Target:            map[string]string{"type": "branch", "id": firstNonEmpty(git.Branch, git.HeadSHA)},
-		Profile:           profile,
-		ShardPlan:         plan,
-		PathDispositions:  reviewmanifest.GeneratedPathDispositions(profile.GeneratedExcludedFiles),
-		ShardResults:      found.Shards,
-		CrossShardResult:  found.CrossShard,
-		IgnoredResults:    found.Ignored,
-		UnreadableResults: found.Unreadable,
-	})
-	return manifest, reviewmanifest.Aggregate(manifest), nil
-}
-
-func manifestContext(manifest reviewmanifest.Manifest, aggregate reviewmanifest.AggregateResult) reviewers.ManifestContext {
-	return reviewers.ManifestContext{
-		Present:       len(manifest.ShardResults) > 0 || manifest.CrossShardResult != nil,
-		Verdict:       aggregate.Verdict,
-		Blockers:      aggregate.Blockers,
-		ShardCount:    aggregate.ShardCount,
-		ShardsCovered: aggregate.ShardsCovered,
-		CrossShard:    aggregate.CrossShard,
-		PlanHash:      aggregate.PlanHash,
-	}
 }
 
 func resolveRunChain(root string, targetRecord map[string]string, options Options, logs []reviewlog.Summary, git gitcontext.Context) (runchain.Decision, []string, error) {

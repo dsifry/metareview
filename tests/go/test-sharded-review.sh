@@ -264,4 +264,59 @@ log3="$(run_review "$repo" review task-done docs/tasks/task-1.md --base main --e
   fail "task-done run 3 verdict: $(verdict_of "$repo" "$log3")"
 }
 
+########################################################################
+# epic-ready: the integration diff is sharded the same way, and its packs
+# name the epic rubric.
+########################################################################
+
+repo="$TMP/epic"
+init_repo "$repo"
+mkdir -p "$repo/docs/epics"
+cat > "$repo/docs/epics/epic-1.md" <<'EPIC'
+# epic-1: sharded integration review fixture
+
+Acceptance: the integration diff is reviewed shard by shard.
+EPIC
+(cd "$repo" && git add docs/epics && git commit -qm "epic file")
+
+log1="$(run_review "$repo" review epic-ready docs/epics/epic-1.md --base main --evidence "$EVIDENCE" --max-attempts 12)"
+[ "$(verdict_of "$repo" "$log1")" = "NEEDS_REVISION" ] || fail "epic-ready run 1 verdict: $(verdict_of "$repo" "$log1")"
+grep -q "Review context risk" "$repo/$log1" || fail "epic-ready run 1 did not block on the context risk"
+run1_id="$(sed -n 's/^Run ID: `\(.*\)`$/\1/p' "$repo/$log1" | head -1)"
+plan="$(plan_json "$repo" epic-ready)"
+[ "$(plan_field "$plan" count)" -gt 1 ] || fail "epic-ready fixture needs a multi-shard plan"
+pack_dir="$(dirname "$plan")"
+grep -q 'rubrics/epic-ready-review-rubric.md' "$pack_dir/shard-$(shard_ids "$plan" | head -1 | sed 's/^shard-//').md" ||
+  fail "epic-ready shard packs must name the epic rubric"
+grep -q 'metareview review epic-ready docs/epics/epic-1.md --base' "$pack_dir/shard-$(shard_ids "$plan" | head -1 | sed 's/^shard-//').md" ||
+  fail "epic-ready shard packs must re-run epic-ready with its target"
+context1="$(sed -n 's/^Context pack: `\(.*\)`$/\1/p' "$repo/$log1" | head -1)"
+grep -q ".metareview/shards/epic-ready/" "$repo/$context1" || fail "the epic-ready context pack does not name its packs"
+
+# Results for every shard plus the seams, passed in explicitly this time. An explicit result must sit inside the
+# repository; .metareview/ keeps it out of the reviewed diff.
+write_results "$repo" "$plan"
+results_dir="$repo/$(plan_field "$plan" resultsDir)"
+elsewhere="$repo/.metareview/explicit-results"
+mkdir -p "$elsewhere"
+mv "$results_dir"/*.result.json "$elsewhere/"
+explicit=()
+for f in "$elsewhere"/shard-*.result.json; do explicit+=(--shard-result "$f"); done
+cross="$(ls "$elsewhere"/cross-shard.*.result.json)"
+log2="$(run_review "$repo" review epic-ready docs/epics/epic-1.md --base main --evidence "$EVIDENCE" \
+  --previous-run "$run1_id" "${explicit[@]}" --cross-shard-result "$cross")"
+[ "$(verdict_of "$repo" "$log2")" = "PASS_ADVISORY" ] || {
+  sed -n '1,80p' "$repo/$log2" >&2
+  fail "epic-ready run 2 verdict: $(verdict_of "$repo" "$log2")"
+}
+grep -q "## Sharded Review" "$repo/$log2" || fail "epic-ready log has no sharded section"
+grep -q "Context risk covered by shard reviews" "$repo/$log2" || fail "epic-ready did not record the covered advisory"
+node -e '
+const fs = require("fs");
+const rows = fs.readFileSync(process.argv[1], "utf8").trim().split("\n").map(JSON.parse);
+const row = rows.filter(r => r.fingerprint === "epic:context-risk").pop();
+if (!row) { console.error("no epic context-risk row"); process.exit(1); }
+if (row.status !== "fixed") { console.error("epic context-risk row status = " + row.status); process.exit(1); }
+' "$repo/.metareview/findings.jsonl" || fail "the epic context-risk row was not closed"
+
 echo "sharded review: ok"

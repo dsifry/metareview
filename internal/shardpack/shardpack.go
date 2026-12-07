@@ -58,6 +58,19 @@ type Header struct {
 	Base   string
 	Head   string
 	Budget int
+	// Rubric is the rubric the packs tell a reviewer to apply; "" is DefaultRubric. epic-ready names its own, so a
+	// shard of an integration diff is reviewed with the epic lenses rather than the task-done ones.
+	Rubric string
+}
+
+// DefaultRubric is the rubric task-done and pr-ready shards are reviewed against.
+const DefaultRubric = "rubrics/task-done-review-rubric.md"
+
+func rubricOf(h Header) string {
+	if h.Rubric == "" {
+		return DefaultRubric
+	}
+	return h.Rubric
 }
 
 // rerunCommand is the command a pack tells an agent to run once the shard results are written: the same review,
@@ -547,7 +560,7 @@ func shardPack(plan contextprofile.ShardPlan, shard contextprofile.Shard, header
 		fmt.Fprintf(&b, "- %s part %d/%d, bytes %d-%d, %s\n",
 			markdown.InlineCode(c.Path), c.Part, c.Parts, c.ByteStart, c.ByteEnd, markdown.InlineCode(c.Hash))
 	}
-	b.WriteString("\n## Review\n\nReview the diff below against `rubrics/task-done-review-rubric.md`. ")
+	b.WriteString("\n## Review\n\nReview the diff below against " + markdown.InlineCode(rubricOf(header)) + ". ")
 	b.WriteString("Report findings with file:line evidence.\n\n")
 	b.WriteString("## Result contract\n\n" + resultContractFor(false) + "\n\n")
 	// A fenced block keeps the command byte-exact; an inline code span would flatten a newline in the target.
@@ -583,7 +596,8 @@ func crossShardPack(plan contextprofile.ShardPlan, header Header) string {
 			b.WriteString("- " + line + "\n")
 		}
 	}
-	b.WriteString("\n## Review\n\nReview the integration seams across these shards using the shard results as input.\n\n")
+	b.WriteString("\n## Review\n\nReview the integration seams across these shards against " + markdown.InlineCode(rubricOf(header)) +
+		", using the shard results as input.\n\n")
 	b.WriteString("## Result contract\n\n" + resultContractFor(true) + "\n")
 	return b.String()
 }

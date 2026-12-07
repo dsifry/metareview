@@ -1,6 +1,7 @@
 package epicready
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,9 +17,12 @@ import (
 	"github.com/dsifry/metareview/internal/repo"
 	"github.com/dsifry/metareview/internal/reviewers"
 	"github.com/dsifry/metareview/internal/reviewlog"
+	"github.com/dsifry/metareview/internal/reviewmanifest"
 	"github.com/dsifry/metareview/internal/reviewstate"
 	"github.com/dsifry/metareview/internal/rollback"
 	"github.com/dsifry/metareview/internal/runchain"
+	"github.com/dsifry/metareview/internal/shardpack"
+	"github.com/dsifry/metareview/internal/shardreview"
 	"github.com/dsifry/metareview/internal/state"
 	"github.com/dsifry/metareview/internal/tasksource"
 )
@@ -36,7 +40,16 @@ type Options struct {
 	MutationReportPaths []string
 	// MutationViews are --mutation-view names (spec §11.3): the evidence is judged per view.
 	MutationViews []string
+	// ShardResultPaths and CrossShardResultPaths are explicit --shard-result and --cross-shard-result files,
+	// added to whatever the results directory holds — the same mechanism task-done and pr-ready use.
+	ShardResultPaths      []string
+	CrossShardResultPaths []string
+	// ShardWriter is the pack-writing seam; nil uses the real filesystem.
+	ShardWriter shardpack.Writer
 }
+
+// epicRubric is what an epic-ready shard is reviewed against: the epic-review-loop's lenses, not task-done's.
+const epicRubric = "rubrics/epic-ready-review-rubric.md"
 
 type Result struct {
 	RunID      string
@@ -83,6 +96,7 @@ var reviewerNames = []string{"epic-integration-reviewer", "acceptance-reviewer",
 // unreachable through realistic inputs. Each defaults to the real function and is overridden — then
 // restored via t.Cleanup — in tests, so production behavior is identical to calling the wrapped call.
 var (
+	planShards         = contextprofile.PlanShards
 	collectKnowledge   = knowledge.Collect
 	discoverLogs       = reviewlog.Discover
 	unresolvedBlocking = findings.UnresolvedBlockingAllBranches // child tasks are named explicitly: across branches (#178)
@@ -116,6 +130,17 @@ func Create(root, target string, options Options) (Result, error) {
 		reviewGit = filterGeneratedGitContext(git)
 	}
 	profile := contextprofile.FromGit(reviewGit, contextprofile.Options{})
+	// An integration diff over the context limit is cut into shards exactly as task-done and pr-ready cut theirs:
+	// the shard results a host agent writes back are what clear the context risk.
+	shardPlan, err := planShards(profile, reviewGit.BranchFiles, contextprofile.ShardOptions{
+		MaxBytesPerShard: contextprofile.DefaultMaxBytesPerShard,
+		Scope:            "epic-ready",
+		TargetID:         epic.ID,
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	targetRecord := map[string]string{"type": epicTargetType(epic), "id": epic.ID}
 	knowledgeContext, err := collectKnowledge(root)
 	if err != nil {
 		return Result{}, err
@@ -147,11 +172,18 @@ func Create(root, target string, options Options) (Result, error) {
 	if report.Capabilities.Beads || report.Capabilities.Metaswarm {
 		gateEffect = "gate"
 	}
+	packWriter := shardreview.WriterOr(options.ShardWriter)
+	shardTarget := shardreview.Target{Scope: "epic-ready", ID: epic.ID, Record: targetRecord, Arg: target, Rubric: epicRubric}
+	manifest, aggregate, err := shardreview.Ingest(root, packWriter, shardTarget, shardPlan, profile, options.ShardResultPaths, options.CrossShardResultPaths)
+	if err != nil {
+		return Result{}, err
+	}
 	mutationContext, err := mutationContextFor(root, options.MutationReportPaths, options.MutationViews)
 	if err != nil {
 		return Result{}, err
 	}
 	reviewerCtx := reviewerContext(epic, children, reviewGit, profile, knowledgeContext, childLogs, evidenceText)
+	reviewerCtx.Manifest = shardreview.Context(manifest, aggregate)
 	reviewerCtx.Mutation = mutationContext
 	// Build B fast-follow: require an adjudicated adversarial review over the epic's integration diff at this
 	// head. The marker attests the committed base..head; roll-up freshness (child logs/evidence/intent) is
@@ -161,8 +193,14 @@ func Create(root, target string, options Options) (Result, error) {
 	reviewerCtx.RequireLenses = reviewstate.RequireAdjudicatedReview()
 	reviewerCtx.Adversarial = adversarialStatus(root, git, reviewGit)
 	rawFindings := reviewers.RunEpicReady(reviewerCtx)
-	targetRecord := map[string]string{"type": epicTargetType(epic), "id": epic.ID}
 	run := findings.Run{ID: runID, Scope: "epic-ready", Target: targetRecord, RepoRoot: root, GitHead: git.HeadSHA}
+
+	// Packs are written before the context pack so it can name them, and are undone by packRollback if anything
+	// later in the run fails.
+	packDir, packRollback, err := shardreview.WritePacks(root, packWriter, shardTarget, shardPlan, reviewGit.BaseSHA, reviewGit.HeadSHA, reviewGit.BranchFiles)
+	if err != nil {
+		return Result{}, err
+	}
 
 	result := Result{RunID: runID, ReviewRel: reviewRel, ContextRel: contextRel}
 	err = func() error {
@@ -172,7 +210,7 @@ func Create(root, target string, options Options) (Result, error) {
 		if err := mkdirAll(filepath.Dir(reviewPath), 0o755); err != nil {
 			return err
 		}
-		if err := writeFile(contextPath, []byte(contextMarkdown(runID, epic, children, reviewGit, profile, knowledgeContext, childLogs, evidenceText, gateEffect)), 0o644); err != nil {
+		if err := writeFile(contextPath, []byte(contextMarkdown(runID, epic, children, reviewGit, profile, shardPlan, packDir, manifest, aggregate, knowledgeContext, childLogs, evidenceText, gateEffect)), 0o644); err != nil {
 			return err
 		}
 		chain, err := resolveChain(root, runchain.Options{
@@ -246,13 +284,20 @@ func Create(root, target string, options Options) (Result, error) {
 			FollowUpFindingCount: counts.FollowUp,
 			WarningFindingCount:  counts.Warnings,
 		}
-		return writeFile(reviewPath, []byte(reviewMarkdown(runID, target, contextRel, options.PreviousRunID, gateEffect, verdict, git.ChangedFiles, reconciled.OpenFindings, mutationContext.FreshnessSection, meta)), 0o644)
+		return writeFile(reviewPath, []byte(reviewMarkdown(runID, target, contextRel, options.PreviousRunID, gateEffect, verdict, git.ChangedFiles, reconciled.OpenFindings, joinSections(reviewmanifest.ShardedReviewMarkdown(manifest, aggregate), mutationContext.FreshnessSection), meta)), 0o644)
 	}()
 	if err != nil {
 		snapshots.Restore()
 		removeEmptyDirs(root)
+		// The rollback error must not replace the error that caused the rollback.
+		if rollbackErr := packRollback(); rollbackErr != nil {
+			return Result{}, errors.Join(err, rollbackErr)
+		}
 		return Result{}, err
 	}
+	// The run is already recorded on disk: pruning obsolete packs and collecting superseded results are
+	// housekeeping, whose failure must not discard the run identifiers the caller needs.
+	shardreview.Housekeep(root, packWriter, shardTarget, shardPlan, result.Blocking)
 	return result, nil
 }
 
@@ -298,9 +343,11 @@ func reviewerContext(epic epicsource.Source, children []tasksource.Source, git g
 		Children: reviewerChildren(children),
 		Git: reviewers.EpicGitContext{
 			ChangedFiles: git.ChangedFiles,
-			Diff:         strings.Join([]string{git.Diff, git.StagedDiff, git.WorkingTreeDiff, git.UntrackedExcerpts}, "\n"),
-			RiskLevel:    profile.RiskLevel,
-			RiskReasons:  profile.RiskReasons,
+			// The deterministic checks scan the whole committed branch diff, not the copy cut at the review context
+			// limit: once shard results cover an oversized integration diff, they run on exactly those diffs.
+			Diff:        strings.Join([]string{firstNonEmpty(git.BranchDiffFull, git.Diff), git.StagedDiff, git.WorkingTreeDiff, git.UntrackedExcerpts}, "\n"),
+			RiskLevel:   profile.RiskLevel,
+			RiskReasons: profile.RiskReasons,
 		},
 		ReviewLogs:   reviewerLogs(logs),
 		Knowledge:    reviewers.EpicKnowledgeContext{ServiceInventory: knowledgeContext.ServiceInventory},
@@ -554,7 +601,7 @@ func uniquePaths(root, target string, at time.Time) (string, string, string) {
 	}
 }
 
-func contextMarkdown(runID string, epic epicsource.Source, children []tasksource.Source, git gitcontext.Context, profile contextprofile.Profile, knowledgeContext knowledge.Context, logs []reviewlog.Summary, evidenceText, gateEffect string) string {
+func contextMarkdown(runID string, epic epicsource.Source, children []tasksource.Source, git gitcontext.Context, profile contextprofile.Profile, plan contextprofile.ShardPlan, packDir string, manifest reviewmanifest.Manifest, aggregate reviewmanifest.AggregateResult, knowledgeContext knowledge.Context, logs []reviewlog.Summary, evidenceText, gateEffect string) string {
 	changed := append([]string{}, git.ChangedFiles...)
 	changed = append(changed, git.StagedFiles...)
 	changed = append(changed, git.WorkingTreeFiles...)
@@ -570,7 +617,8 @@ func contextMarkdown(runID string, epic epicsource.Source, children []tasksource
 		"- Branch: " + markdown.InlineCode(git.Branch) + "\n" +
 		"- Gate effect: " + markdown.InlineCode(gateEffect) + "\n\n" +
 		contextprofile.Markdown(profile) + "\n\n" +
-		"## Context Shard Plan\n\nSharding is not applied to epic-ready reviews; see the child task-done and pr-ready packs.\n\n" +
+		contextprofile.ShardPlanMarkdown(plan, shardpack.Rel(packDir)) + "\n\n" +
+		reviewmanifest.Markdown(manifest, aggregate) + "\n\n" +
 		"## Changed Files\n\n" + markdownList(changed, "No changed files.") + "\n\n" +
 		"## Diff\n\n" + markdown.FencedCodeBlock("diff", strings.Join([]string{git.Diff, git.StagedDiff, git.WorkingTreeDiff, git.UntrackedExcerpts}, "\n")) + "\n\n" +
 		"## Child Review Logs\n\n" + reviewLogsMarkdown(logs) + "\n\n" +
@@ -650,9 +698,11 @@ func verdictForCounts(counts findings.ClassCounts, gateEffect string, attemptNum
 	return "PASS", "passed", false, ""
 }
 
-func reviewMarkdown(runID, target, contextRel, previousRun, gateEffect, verdict string, coveredPaths []string, records []findings.Record, freshnessSection string, meta reviewMetadata) string {
-	if freshnessSection != "" {
-		freshnessSection += "\n\n"
+// reviewMarkdown renders the review log. sections (the sharded-review coverage, then mutation freshness) sit after
+// the verdict value line, so reviewlog still reads the verdict.
+func reviewMarkdown(runID, target, contextRel, previousRun, gateEffect, verdict string, coveredPaths []string, records []findings.Record, sections string, meta reviewMetadata) string {
+	if sections != "" {
+		sections += "\n\n"
 	}
 	// Covered paths: the exclude-filtered source files this review examined, so `status` can credit a
 	// clean review for the files it read (see reviewlog.DecodeCoveredPaths / status coverage accounting).
@@ -664,7 +714,7 @@ func reviewMarkdown(runID, target, contextRel, previousRun, gateEffect, verdict 
 		"Gate effect: " + markdown.InlineCode(gateEffect) + "\n\n" +
 		"Previous run: " + markdown.InlineCode(firstNonEmpty(previousRun, "none")) + "\n\n" +
 		reviewlog.CoveredPathsLabel + " " + markdown.InlineCode(reviewlog.EncodeCoveredPaths(coveredPaths)) + "\n\n" +
-		"## Verdict\n\n" + verdict + "\n\n" + freshnessSection +
+		"## Verdict\n\n" + verdict + "\n\n" + sections +
 		"## Reviewer Results\n\n| Reviewer | Verdict | Blocking | Notes |\n| --- | --- | ---: | --- |\n" +
 		findings.ReviewerTable(reviewerNames, records) + "\n\n" +
 		findings.ClassifiedMarkdown(records, runID) + "\n" +
@@ -760,4 +810,15 @@ func firstNonEmpty(values ...string) string {
 // report is a gate that passes because it looked at less.
 func mutationContextFor(root string, paths, views []string) (reviewers.MutationContext, error) {
 	return reviewers.LoadMutationContext(root, paths, views, "epic-ready", false)
+}
+
+// joinSections joins the non-empty sections that follow the verdict line.
+func joinSections(sections ...string) string {
+	var kept []string
+	for _, s := range sections {
+		if s != "" {
+			kept = append(kept, s)
+		}
+	}
+	return strings.Join(kept, "\n\n")
 }

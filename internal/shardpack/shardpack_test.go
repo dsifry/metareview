@@ -1231,3 +1231,38 @@ func TestRerunCommandIsRunnable(t *testing.T) {
 		}
 	}
 }
+
+// A pack names the rubric its scope reviews against: task-done and pr-ready leave Rubric empty and keep the
+// task-done rubric (their shard packs are unchanged), and epic-ready names the epic rubric, so a shard of an
+// integration diff is reviewed with the same lenses as the epic-review-loop.
+func TestShardPackNamesTheScopeRubric(t *testing.T) {
+	for _, tc := range []struct {
+		rubric string
+		want   string
+	}{
+		{"", "rubrics/task-done-review-rubric.md"},
+		{"rubrics/epic-ready-review-rubric.md", "rubrics/epic-ready-review-rubric.md"},
+	} {
+		root, plan, files := fixture(t)
+		h := header()
+		h.Rubric = tc.rubric
+		if _, err := New(OSDeps()).Write(root, plan, h, files); err != nil {
+			t.Fatal(err)
+		}
+		dir := Dir(root, h.Scope, h.TargetID, plan.PlanHash)
+		shard, err := os.ReadFile(filepath.Join(dir, "shard-"+plan.Shards[0].ID+".md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(shard), "Review the diff below against `"+tc.want+"`.") {
+			t.Errorf("rubric %q: shard pack does not name %s", tc.rubric, tc.want)
+		}
+		cross, err := os.ReadFile(filepath.Join(dir, "cross-shard.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(cross), "against `"+tc.want+"`") {
+			t.Errorf("rubric %q: cross-shard pack does not name %s", tc.rubric, tc.want)
+		}
+	}
+}

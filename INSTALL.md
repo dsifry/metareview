@@ -190,7 +190,7 @@ After a GitHub PR exists, append CI receipts with `metareview evidence import --
 
 Task-done and PR-ready parse receipt files as validation evidence; epic-ready reads the supplied evidence text for child-completion signals.
 
-Task-done, epic-ready, and PR-ready context packs include context profiles and generated-artifact filtering. Task-done and PR-ready add a Context Shard Plan and prompt packs when the branch diff exceeds the review context limit, plus a Review Manifest accounting for the shard results ingested; epic-ready renders "not sharded".
+Task-done, epic-ready, and PR-ready context packs include context profiles and generated-artifact filtering. All three add a Context Shard Plan and prompt packs when the reviewed diff exceeds the review context limit (for epic-ready, the integration diff; its packs name `rubrics/epic-ready-review-rubric.md`), plus a Review Manifest accounting for the shard results ingested.
 
 Commit durable Markdown artifacts under `docs/metareview/`, including the shard review results under `docs/metareview/shards/`: a later gate reads them back. Keep transient `.metareview/findings.jsonl` and `.metareview/runs.jsonl` local unless a future contract says otherwise, along with the prompt packs under `.metareview/shards/`, which are regenerated per plan and ignore themselves. In ordinary project repositories, prefer exact `.gitignore` entries:
 

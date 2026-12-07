@@ -16,6 +16,9 @@ type EpicReadyContext struct {
 	Knowledge    EpicKnowledgeContext
 	Mutation     MutationContext
 	EvidenceText string
+	// Manifest is what the shard results ingested for this run cover; it is what clears a context risk on an
+	// integration diff too large for one review context, exactly as it does for task-done and pr-ready.
+	Manifest ManifestContext
 	// RequireLenses gates whether a real adjudicated lens review is required to pass (build B fast-follow;
 	// default on, off restores the legacy deterministic pass for one migration release). Adversarial is the
 	// resolved review-evidence for the epic's integration diff at this head, supplied by the caller. The
@@ -82,16 +85,29 @@ func RunEpicReady(context EpicReadyContext) []Finding {
 	var results []Finding
 	results = append(results, context.Mutation.Findings()...)
 	if context.Git.RiskLevel == "context-risk" {
-		return append(results, epicFinding(Finding{
+		if !context.Manifest.Satisfies(context.Git.RiskReasons) {
+			return append(results, epicFinding(Finding{
+				Reviewer:       "architecture-reviewer",
+				Severity:       "high",
+				Title:          "Review context risk",
+				Finding:        "The epic-ready review is running with incomplete or oversized source context.",
+				Expected:       "Epic closure is reviewed with complete branch context or an explicit shard plan.",
+				Found:          "Risk reasons: " + strings.Join(context.Git.RiskReasons, ", ") + manifestFound(context.Manifest),
+				Evidence:       []findings.Evidence{{Type: "context", Path: "contextProfile"}},
+				Recommendation: "Review every shard of the generated shard plan plus the cross-shard pack, write their results, and re-run with --previous-run; or resolve the context risk before declaring the epic ready.",
+				Fingerprint:    "epic:context-risk",
+			}))
+		}
+		results = append(results, advisory(Finding{
 			Reviewer:       "architecture-reviewer",
-			Severity:       "high",
-			Title:          "Review context risk",
-			Finding:        "The epic-ready review is running with incomplete or oversized source context.",
-			Expected:       "Epic closure is reviewed with complete branch context or an explicit shard plan.",
-			Found:          "Risk reasons: " + strings.Join(context.Git.RiskReasons, ", "),
-			Evidence:       []findings.Evidence{{Type: "context", Path: "contextProfile"}},
-			Recommendation: "Resolve the context risk before declaring the epic ready.",
-			Fingerprint:    "epic:context-risk",
+			Severity:       "medium",
+			Title:          "Context risk covered by shard reviews",
+			Finding:        "The integration diff exceeded the review context limit, and every shard of the current plan has a fresh passing review result.",
+			Expected:       "An oversized integration diff is reviewed shard by shard, with a result for every shard of the current plan.",
+			Found:          contextRiskCoveredFound(context.Manifest),
+			Evidence:       []findings.Evidence{{Type: "context", Path: "reviewManifest"}},
+			Recommendation: "No action: the shard reviews stand in for the context metareview could not hold.",
+			Fingerprint:    "epic:context-risk-covered",
 		}))
 	}
 	if hasEvalContradiction(context.Children) {
@@ -160,8 +176,9 @@ func RunEpicReady(context EpicReadyContext) []Finding {
 		}))
 	}
 	// Build B fast-follow: require an adjudicated adversarial review over the epic's integration diff at this
-	// head. This runs on the normal path only — the context-risk early return above already blocks, so a
-	// redundant adversarial block there buys nothing and would be unreachable. The shared reviewer is
+	// head. This runs on the normal path only — an uncovered context risk returns early above and already blocks,
+	// so a redundant adversarial block there buys nothing; a context risk covered by shard results falls through
+	// to here, because shard results never stand in for the adjudicated integration review. The shared reviewer is
 	// scope-agnostic; the caller (epicready.Create) resolves the review-evidence marker into context.Adversarial.
 	results = append(results, adversarialReviewFindings(context.RequireLenses, context.Adversarial)...)
 	return results
