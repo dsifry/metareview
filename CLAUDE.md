@@ -60,7 +60,9 @@ children's changes) with the roll-up (child logs, parent intent) as context; dri
 (#175):** every command resolves `--base` the same way: a branch name (`main`, `origin/main`) is the point HEAD
 forked from it, `merge-base(HEAD, <branch>)`, and a SHA or revision expression (`a1b2c3d`, `HEAD~2`) is that exact
 commit. So `review epic-ready --base main`, `fsm --workflow epic-review-loop --base main` and `record-lenses
---scope epic-ready --base main` agree even after main advances. For a long-lived branch, `--base last-reviewed` (task-done,
+--scope epic-ready --base main` agree even after main advances. With no `--base`, and for `last-reviewed`'s fork
+point, the branch is measured from `main`, else `master` — or first from the trunk `git config metareview.trunk
+<branch>` (or `METAREVIEW_TRUNK`) names; a trunk that is not a local branch is an error, never a fallback to main. For a long-lived branch, `--base last-reviewed` (task-done,
 epic-ready, pr-ready, record-lenses) reviews only what is new since the last passing review of that scope; `review
 checkpoint --scope <s>` prints that commit, which is what to pass to `fsm init --base`. epic-ready folds the working tree into its
 reviewed surface, so a dirty tree blocks on `working-tree-unattested` even with a valid marker — commit first.

@@ -131,6 +131,9 @@ Usage:
 
   --base last-reviewed (task-done, epic-ready, pr-ready, record-lenses) reviews only what is new since the
   last passing review of that scope: the head printed by 'review checkpoint'.
+  With no --base, and for last-reviewed's fork point, the branch is measured from the trunk it forks from:
+  git config metareview.trunk <branch> (or METAREVIEW_TRUNK) names it, tried before main and master; a
+  trunk that is not a local branch is an error.
 
 Commands:
   setup --check              Detect repository mode and prerequisites without writing files
@@ -997,7 +1000,7 @@ func resolveBaseToken(scope, base string) string {
 	forkPoint, forked, err := gitcontext.ForkPoint(root)
 	exitOnErr(err)
 	if !forked {
-		_, _ = fmt.Fprintf(stderr, "--base %s: HEAD has no fork point — there is no local main or master, or HEAD has no commits of its own past it (a detached main tip, a branch already in main) — so no review can be shown to cover the whole branch; pass an explicit --base\n", reviewstate.LastReviewedBase)
+		_, _ = fmt.Fprintf(stderr, "--base %s: HEAD has no fork point — there is no local %s, or HEAD has no commits of its own past it (a detached trunk tip, a branch already in the trunk) — so no review can be shown to cover the whole branch; pass an explicit --base\n", reviewstate.LastReviewedBase, gitcontext.TrunkLabel(root))
 		exit(2)
 	}
 	sha, ok, err := reviewstate.Checkpoint(root, scope, head, forkPoint, func(ancestor, descendant string) (bool, error) {
@@ -1010,7 +1013,11 @@ func resolveBaseToken(scope, base string) string {
 	})
 	exitOnErr(err)
 	if !ok {
-		_, _ = fmt.Fprintf(stderr, "--base %s: no passing %s review on an ancestor of HEAD covers the branch back to its fork point (a later NEEDS_REVISION, a narrow --base, or a marker with no recorded base does not); review from the fork point first (e.g. --base main)\n", reviewstate.LastReviewedBase, scope)
+		hint := "e.g. --base main; if the branch forks from another trunk, name it with `git config metareview.trunk <branch>`"
+		if trunk, _ := gitcontext.Trunk(root); trunk != "" { // ForkPoint has already checked it
+			hint = "e.g. --base " + trunk
+		}
+		_, _ = fmt.Fprintf(stderr, "--base %s: no passing %s review on an ancestor of HEAD covers the branch back to its fork point (a later NEEDS_REVISION, a narrow --base, or a marker with no recorded base does not); review from the fork point first (%s)\n", reviewstate.LastReviewedBase, scope, hint)
 		exit(2)
 	}
 	return sha

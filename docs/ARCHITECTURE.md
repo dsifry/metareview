@@ -348,13 +348,22 @@ Enforces review-before-push **in git**, not in a command-string parser (which is
   SHA equals what the base resolves to now — a SHA `--base`, or a branch that has not moved past the fork point.
   One recorded with `--base main` after main advanced holds main's tip, a different diff, so it no longer matches
   and the review is re-recorded.
+- **A configured trunk (`metareview.trunk`):** the default base (no `--base`) and `gitcontext.ForkPoint` measure
+  the branch from the trunk it forks from. `gitcontext.Trunk` reads `METAREVIEW_TRUNK`, else `git config
+  metareview.trunk` (per clone, or per worktree with `extensions.worktreeConfig`), and `defaultBase` tries that
+  branch — by its full `refs/heads/` name — before `main` and `master`. Unset, the candidates are exactly `main`,
+  `master`. Git config, not a flag, so the git hooks, the Stop gate and `status` resolve the same fork point as
+  the gate. It fails closed: a value that is not a local branch is `ErrTrunk`, and a config read that fails or
+  stalls aborts, never falling back to main (which would scope the branch from the wrong fork point). Standing on
+  the trunk keeps the empty-range guard (HEAD~1, no fork point), as standing on main does. An explicit `--base`
+  never consults it.
 - **Incremental review, `--base last-reviewed` (#176):** a reserved token for task-done, epic-ready, pr-ready and
   `record-lenses`; `review checkpoint --scope <s>` prints what it resolves to. `reviewstate.Checkpoint` derives it
   from the review-evidence markers in this checkout's `runs.jsonl` (no new state): the **nearest** head that is a
   *strict* ancestor of HEAD, whose **latest** marker of the scope passed (a later NEEDS_REVISION at the same head
   withdraws an earlier PASS, as the gate's last-recorded-wins rule does), and whose marker's base reaches back to
-  the fork point (`gitcontext.ForkPoint`: the merge-base with a local main/master — never HEAD itself or the HEAD~1 fallback; with
-  no fork point the token is refused) — directly, or through a chain of qualifying heads in this history. So a checkpoint always vouches
+  the fork point (`gitcontext.ForkPoint`: the merge-base with the configured trunk, else a local main/master — never HEAD
+  itself or the HEAD~1 fallback; with no fork point the token is refused) — directly, or through a chain of qualifying heads in this history. So a checkpoint always vouches
   for fork..checkpoint, and a marker recorded over a narrow base, before a rebase, or with no base (pre-#175) never
   qualifies. A marker at HEAD is skipped (after recording C3..C5 the token still resolves to C3, so the gate finds
   that marker); a marker whose head no longer exists here (pruned after a rebase) is skipped. None → exit 2 before

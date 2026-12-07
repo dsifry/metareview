@@ -45,6 +45,16 @@ metareview review task-done docs/tasks/task-001.md --base main --evidence "$tmp"
 metareview review pr-ready --base main --evidence "$tmp"
 ```
 
+**A trunk other than main.** With no `--base`, and for `--base last-reviewed`'s fork point, metareview measures the
+branch from where it forked from `main`, else `master`. When your work forks from another branch, name it once:
+
+```bash
+git config metareview.trunk sprint1/integration   # or: export METAREVIEW_TRUNK=sprint1/integration
+```
+
+It is tried before `main` and `master`, and the git hooks and the Stop gate see it too. It must be a local
+branch: a name that does not exist is an error, not a silent fallback to `main`.
+
 **The result contract (memorize this):**
 
 - `PASS` — proceed.

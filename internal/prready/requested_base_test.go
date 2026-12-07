@@ -59,3 +59,17 @@ func TestPRReadyIncrementalFailsWithoutAWholeBranchScope(t *testing.T) {
 		t.Fatal("an incremental review with no whole-branch scope must fail")
 	}
 }
+
+// An incremental review measures the whole-branch blocker scope from the configured trunk, so a trunk that does not
+// exist fails it — naming the setting — rather than scoping blockers from main.
+func TestPRReadyIncrementalNeedsAUsableTrunk(t *testing.T) {
+	t.Setenv("METAREVIEW_TRUNK", "")
+	root := smallPRReadyRepo(t)
+	if out, err := exec.Command("git", "-C", root, "config", "metareview.trunk", "gone").CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	_, err := Create(root, Options{Base: "HEAD", Incremental: true})
+	if err == nil || !strings.Contains(err.Error(), "no local branch refs/heads/gone") {
+		t.Fatalf("err = %v, want the missing trunk named", err)
+	}
+}

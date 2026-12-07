@@ -257,3 +257,57 @@ func TestInstallHooksConflictNamesTheStopGateOptIn(t *testing.T) {
 		t.Fatalf("the conflict must name --enable-stop-gate:\n%s%s", out, errOut)
 	}
 }
+
+// The reported case: a project whose trunk is sprint1/integration. A pr-ready review based on that trunk, then a new
+// commit, then `--base last-reviewed`: with metareview.trunk set the checkpoint is the reviewed head, where before
+// the fork point was measured from main — older than the review's base — and the command exited 2.
+func TestLastReviewedFromAConfiguredTrunk(t *testing.T) {
+	t.Setenv("METAREVIEW_TRUNK", "")
+	root := gitRepo(t) // on feature, one commit ahead of main
+	gitIn(t, root, "checkout", "-q", "-b", "sprint1/integration", "main")
+	commitIn(t, root, "s1.txt")
+	gitIn(t, root, "checkout", "-q", "main")
+	commitIn(t, root, "m.txt") // main moves on after the trunk left it
+	gitIn(t, root, "checkout", "-q", "-b", "feat", "sprint1/integration")
+	commitIn(t, root, "f1.txt")
+	if code, _, errOut := runCLI(t, root, nil, "review", "record-lenses", "--scope", "pr-ready", "--base", "sprint1/integration",
+		"--verdict", "PASS", "--mode", "in-session-emulated", "--lenses", "security"); code != 0 {
+		t.Fatalf("record-lenses: %d %s", code, errOut)
+	}
+	reviewed := gitIn(t, root, "rev-parse", "HEAD")
+	commitIn(t, root, "f2.txt")
+
+	// Unset: the fork point is main's, so the trunk-based review does not reach it.
+	if code, _, errOut := runCLI(t, root, nil, "review", "checkpoint", "--scope", "pr-ready"); code != 2 ||
+		!strings.Contains(errOut, "no passing pr-ready review") || !strings.Contains(errOut, "git config metareview.trunk <branch>") {
+		t.Fatalf("unset: %d %q", code, errOut)
+	}
+	gitIn(t, root, "config", "metareview.trunk", "sprint1/integration")
+	if code, out, errOut := runCLI(t, root, nil, "review", "checkpoint", "--scope", "pr-ready"); code != 0 || strings.TrimSpace(out) != reviewed {
+		t.Fatalf("configured: checkpoint = %d %q %q, want %s", code, out, errOut, reviewed)
+	}
+	runCLI(t, root, nil, "review", "pr-ready", "--base", "last-reviewed")
+	if base := lastRunBase(t, root, "pr-ready"); base != reviewed {
+		t.Fatalf("pr-ready --base last-reviewed reviewed from %s, want %s", base, reviewed)
+	}
+	// With no review of another scope, the refusal points at the configured trunk.
+	if code, _, errOut := runCLI(t, root, nil, "review", "checkpoint", "--scope", "task-done"); code != 2 || !strings.Contains(errOut, "e.g. --base sprint1/integration)") {
+		t.Fatalf("configured, no task-done review: %d %q", code, errOut)
+	}
+
+	// On the trunk itself there is no fork point, and the refusal names the configured trunk.
+	gitIn(t, root, "checkout", "-q", "sprint1/integration")
+	if code, _, errOut := runCLI(t, root, nil, "review", "checkpoint", "--scope", "pr-ready"); code != 2 ||
+		!strings.Contains(errOut, "sprint1/integration (metareview.trunk), main or master") {
+		t.Fatalf("on the trunk: %d %q", code, errOut)
+	}
+	gitIn(t, root, "checkout", "-q", "feat")
+
+	// A trunk that does not exist is a clear error, for the checkpoint and the incremental gate alike.
+	gitIn(t, root, "config", "metareview.trunk", "sprint2/integration")
+	for _, args := range [][]string{{"review", "checkpoint", "--scope", "pr-ready"}, {"review", "pr-ready", "--base", "last-reviewed"}} {
+		if code, _, errOut := runCLI(t, root, nil, args...); code == 0 || !strings.Contains(errOut, "no local branch refs/heads/sprint2/integration") {
+			t.Fatalf("%v with a missing trunk: code=%d stderr=%q", args, code, errOut)
+		}
+	}
+}

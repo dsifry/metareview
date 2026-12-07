@@ -328,8 +328,13 @@ func resolveBase(root, requestedBase string) (string, error) {
 	return base, err
 }
 
-// defaultBase is the base with no --base: the fork point from main, then master (forked=true), else HEAD~1
-// (forked=false) — on the default branch itself, or with neither branch.
+// errNoDefaultBase is defaultBase's "no base at all": no fork point and no HEAD~1 (a root commit). ForkPoint reads it
+// as "no fork point"; every other defaultBase error aborts.
+var errNoDefaultBase = errors.New("invalid git base: unable to resolve default base")
+
+// defaultBase is the base with no --base: the fork point from the configured trunk (Trunk), then main, then master
+// (forked=true), else HEAD~1 (forked=false) — on the trunk or default branch itself, or with none of them. A
+// configured trunk that cannot be used is an error, never a fallback to main.
 func defaultBase(root string) (base string, forked bool, err error) {
 	// These two run BEFORE the loop, and discarding their errors undid the guard below twice
 	// over: a stuck git burned two more full deadlines before the abort could fire, and — worse —
@@ -344,8 +349,15 @@ func defaultBase(root string) (base string, forked bool, err error) {
 	if errors.Is(err, ErrTimeout) {
 		return "", false, err
 	}
-	for _, name := range []string{"main", "master"} {
-		base, err := git(root, "merge-base", "HEAD", name)
+	// Read after the two calls above, so a stall still stops at the first of them. Any failure here — a stall, an
+	// unreadable config, a trunk that is not a local branch — aborts: falling through to main would measure the fork
+	// point from the wrong trunk.
+	trunk, err := Trunk(root)
+	if err != nil {
+		return "", false, err
+	}
+	for _, candidate := range baseCandidates(trunk) {
+		base, err := git(root, "merge-base", "HEAD", candidate.rev)
 		if errors.Is(err, ErrTimeout) {
 			// A stall aborts resolution rather than falling through to the next candidate. Every
 			// candidate would spend the full deadline — three of them, so a stale index.lock held
@@ -372,7 +384,7 @@ func defaultBase(root string) (base string, forked bool, err error) {
 		// Falling through to HEAD~1 there would hand it the default branch's last commit as its
 		// own work, and the hook would block on files the session never touched — which is how a
 		// fix for one empty range becomes a false blocker in the other.
-		if branch == name {
+		if candidate.isCurrent(branch) {
 			break
 		}
 		return base, true, nil
@@ -384,7 +396,7 @@ func defaultBase(root string) (base string, forked bool, err error) {
 	if err == nil && base != "" {
 		return base, false, nil
 	}
-	return "", false, fmt.Errorf("invalid git base: unable to resolve default base")
+	return "", false, errNoDefaultBase
 }
 
 func validateRef(ref string) error {
@@ -630,9 +642,10 @@ func IsAncestor(root, ancestor, descendant string) (bool, error) {
 	return err == nil, err
 }
 
-// ForkPoint returns where HEAD forked from main or master, and false when there is no such point (HEAD is on
-// the default branch or reachable from main, or neither branch exists) — the default base's HEAD~1 fallback, or
-// HEAD itself, is never a fork point.
+// ForkPoint returns where HEAD forked from the configured trunk (Trunk), else main or master, and false when there
+// is no such point (HEAD is on the trunk or default branch or reachable from it, or none of them exists) — the
+// default base's HEAD~1 fallback, or HEAD itself, is never a fork point. A stall or an unusable configured trunk
+// (ErrTrunk) is an error, not "no fork point".
 func ForkPoint(root string) (string, bool, error) {
 	base, forked, err := defaultBase(root)
 	if forked {
@@ -644,8 +657,8 @@ func ForkPoint(root string) (string, bool, error) {
 		}
 		return "", false, headErr
 	}
-	if errors.Is(err, ErrTimeout) {
-		return "", false, err // a stall aborts; a missing HEAD~1 just means no fork point either
+	if err != nil && !errors.Is(err, errNoDefaultBase) {
+		return "", false, err // a stall or an unusable trunk aborts; a missing HEAD~1 just means no fork point either
 	}
 	return "", false, nil
 }

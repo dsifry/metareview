@@ -95,7 +95,8 @@ type exitError struct{ code int }
 
 func (e *exitError) Error() string { return "git exited " + strconv.Itoa(e.code) }
 
-// forkPoint is the seam over gitcontext.ForkPoint (merge-base(HEAD, main|master), false on the default branch).
+// forkPoint is the seam over gitcontext.ForkPoint (merge-base(HEAD, <metareview.trunk>|main|master), false on the trunk
+// or default branch).
 var forkPoint = gitcontext.ForkPoint
 
 // readFile is the seam over reading an in-progress rebase's head-name.
