@@ -45,6 +45,31 @@ metareview review task-done docs/tasks/task-001.md --base main --evidence "$tmp"
 metareview review pr-ready --base main --evidence "$tmp"
 ```
 
+**A trunk other than main.** With no `--base`, and for `--base last-reviewed`'s fork point, metareview measures the
+branch from where it forked from `main`, else `master`. When your work forks from another branch, name it once:
+
+```bash
+git config metareview.trunk sprint1/integration   # or: export METAREVIEW_TRUNK=sprint1/integration
+```
+
+A branch cut from it is then measured from where it left the trunk, so a review based on the trunk is one
+`--base last-reviewed` can build on. The trunk only narrows main's fork point, never widens it; everything else is
+measured as before:
+
+- the trunk itself, `main` and `master`;
+- a branch cut from `main` (a hotfix), or one `main` already holds;
+- a branch cut from the trunk that has since merged `main` directly (merge the trunk instead to stay trunk-based);
+- a branch the trunk holds all of, including one just cut from it, until its first commit;
+- any branch in a repository with no `main` or `master`.
+
+Commits the trunk already holds count as the trunk's: a branch partly merged into the trunk is measured from its last
+merged commit. If the branch's pull request targets `main`, review it with `--base main`.
+
+Set with `git config`, the git hooks and the Stop gate see it too; the environment variable reaches them only if the
+process running them inherits it, and it applies to every repository that process touches, so prefer `git config`.
+The trunk must be a local branch. A name that does not exist is an error on every branch except `main`, `master` and
+the trunk itself (it is never consulted there), not a silent fallback to `main`: unset it when the trunk is deleted.
+
 **The result contract (memorize this):**
 
 - `PASS` — proceed.

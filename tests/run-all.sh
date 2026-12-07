@@ -9,6 +9,9 @@ cd "$ROOT"
 XDG_DATA_HOME="$(mktemp -d)"
 export XDG_DATA_HOME
 trap 'rm -rf "$XDG_DATA_HOME"' EXIT
+# A developer's exported METAREVIEW_TRUNK would move every default base the suites resolve (or fail them with an
+# unusable trunk). Suites that exercise it set it themselves.
+unset METAREVIEW_TRUNK
 
 bash tests/manifest/test-manifests.sh
 bash tests/manifest/test-skills.sh

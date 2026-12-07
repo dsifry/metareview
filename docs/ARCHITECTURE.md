@@ -271,7 +271,7 @@ Enforces review-before-push **in git**, not in a command-string parser (which is
   one rule in one package: a run recorded on branch N at head H is **in scope** when N is the current branch or one
   of its former names — the `git branch -m` / `-c` entries its reflog carries, while no live branch holds that name —
   (the name leg: survives rebase, amend and rename; mid-rebase the branch being rebased is current; a rebase begun detached is no branch), or when H lies in
-  `merge-base(HEAD, main|master)..HEAD`, less anything a remote's default branch already has — the branch its `refs/remotes/<remote>/HEAD` names, and
+  `gitcontext.ForkPoint`..HEAD (`merge-base(HEAD, main|master)`, or the configured trunk for a branch cut from it), less anything a remote's default branch already has — the branch its `refs/remotes/<remote>/HEAD` names, and
   its `main` and `master` (the range leg:
   detached snapshots, stacked branches; the exclusion keeps a stale local main from pulling merged branches' runs
   into a branch cut from a fresh origin/main). Otherwise it is
@@ -348,13 +348,41 @@ Enforces review-before-push **in git**, not in a command-string parser (which is
   SHA equals what the base resolves to now — a SHA `--base`, or a branch that has not moved past the fork point.
   One recorded with `--base main` after main advanced holds main's tip, a different diff, so it no longer matches
   and the review is re-recorded.
+- **A configured trunk (`metareview.trunk`):** refines the default base (no `--base`) and `gitcontext.ForkPoint` for a
+  branch cut from a trunk other than main. `gitcontext.Trunk` reads `METAREVIEW_TRUNK`, else `git config
+  metareview.trunk` (set it with `--local`, or per worktree with `extensions.worktreeConfig`; a `--global` value
+  applies to every repository and fails closed in each one without that branch), and requires the exact
+  `refs/heads/<name>` line from `for-each-ref` (any name git accepts for a branch; a case-insensitive filesystem cannot
+  pass a mis-cased one). `defaultBase` computes the unconfigured answer U through the unchanged main/master loop
+  (`mainBase`) and the trunk's fork point T = `merge-base(HEAD, <tip>)`, the tip being the commit the listed branch
+  points at (never a name a same-named tag or a case-variant sibling could stand in for). T replaces U only when U is
+  a fork point from main or master and an ancestor of T — T nearer on the same line — so T..HEAD is U..HEAD less the
+  commits the trunk holds: a subset, never a range with commits the unconfigured one leaves out (reviews recorded at
+  extra commits would count for the branch by commit identity). Every other case is exactly the unconfigured
+  answer: no fork point from main (no main or master — the default branch is then unknown, and T could take in its
+  merged commits), a hotfix cut from main after the trunk left it, a branch cut from the trunk that has since merged
+  main directly (T and U unrelated; merging the trunk, which has merged main, keeps it trunk-based), a HEAD main
+  already holds, and T == HEAD (the trunk holds all of HEAD — a branch it was cut from or merged, whose own commits
+  would get an empty range — or a branch just cut from it with no commits yet, measured from main until its first
+  commit). Commits the trunk holds are the trunk's: a branch partly merged into the trunk is measured from its last
+  merged commit, as a branch partly merged into main is today. The trunk is never consulted when HEAD is on the
+  trunk itself, `main` or `master` — read by `symbolic-ref`, through an in-progress rebase's `head-name`, without
+  regard to case — or unborn, so the trunk keeps its own fork point from main and main its HEAD~1 guard. It fails
+  closed everywhere else: a setting that names no local branch is `ErrTrunk` on every other branch, a hotfix cut
+  from main included (without the tip nothing can tell where a branch was cut from; `--base last-reviewed` exits 2
+  on it), a shallow clone with no merge base with the trunk is an error, and any other git failure or stall on the
+  way aborts, never falling back to main. Git config, not a flag, so the git hooks, the Stop gate and `status`
+  resolve the same fork point as the gate; the env var reaches a hook only if the process running it inherits it.
+  An explicit `--base` does not consult it for the reviewed diff, but `last-reviewed`, the incremental pr-ready
+  blocker scope and the branch scoping of findings and runs (`scope.Load`, through `ForkPoint`) always do; with an
+  unusable trunk `scope.Load` leaves the scope unknown, which puts everything in scope and fails toward blocking.
 - **Incremental review, `--base last-reviewed` (#176):** a reserved token for task-done, epic-ready, pr-ready and
   `record-lenses`; `review checkpoint --scope <s>` prints what it resolves to. `reviewstate.Checkpoint` derives it
   from the review-evidence markers in this checkout's `runs.jsonl` (no new state): the **nearest** head that is a
   *strict* ancestor of HEAD, whose **latest** marker of the scope passed (a later NEEDS_REVISION at the same head
   withdraws an earlier PASS, as the gate's last-recorded-wins rule does), and whose marker's base reaches back to
-  the fork point (`gitcontext.ForkPoint`: the merge-base with a local main/master — never HEAD itself or the HEAD~1 fallback; with
-  no fork point the token is refused) — directly, or through a chain of qualifying heads in this history. So a checkpoint always vouches
+  the fork point (`gitcontext.ForkPoint`: the merge-base with a local main/master, narrowed to the configured trunk for a branch cut from it — never HEAD
+  itself or the HEAD~1 fallback; with no fork point the token is refused) — directly, or through a chain of qualifying heads in this history. So a checkpoint always vouches
   for fork..checkpoint, and a marker recorded over a narrow base, before a rebase, or with no base (pre-#175) never
   qualifies. A marker at HEAD is skipped (after recording C3..C5 the token still resolves to C3, so the gate finds
   that marker); a marker whose head no longer exists here (pruned after a rebase) is skipped. None → exit 2 before

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/dsifry/metareview/internal/gitcontext"
 )
 
 // The Stop hook (hooks/pre-finish.sh) against the real CLI, in every repository layout metareview supports (#177
@@ -20,6 +22,7 @@ import (
 
 // TestMain removes the CLI realBin built, so a run leaves nothing behind in the system temp directory.
 func TestMain(m *testing.M) {
+	_ = os.Unsetenv(gitcontext.TrunkEnv) // the hooks under test inherit it; a developer's export must not move their base
 	code := m.Run()
 	if builtBin != "" {
 		_ = os.RemoveAll(filepath.Dir(builtBin))
