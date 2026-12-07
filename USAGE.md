@@ -52,8 +52,10 @@ branch from where it forked from `main`, else `master`. When your work forks fro
 git config metareview.trunk sprint1/integration   # or: export METAREVIEW_TRUNK=sprint1/integration
 ```
 
-It is tried before `main` and `master`, and the git hooks and the Stop gate see it too. It must be a local
-branch: a name that does not exist is an error, not a silent fallback to `main`.
+It is tried before `main` and `master` for branches cut from it; on the trunk itself, or on `main` or `master`,
+nothing changes. Set with `git config`, the git hooks and the Stop gate see it too; the environment variable
+reaches them only if the process running them inherits it. It must be a local branch: a name that does not exist
+is an error, not a silent fallback to `main`.
 
 **The result contract (memorize this):**
 

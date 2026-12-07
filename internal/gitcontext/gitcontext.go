@@ -332,9 +332,9 @@ func resolveBase(root, requestedBase string) (string, error) {
 // as "no fork point"; every other defaultBase error aborts.
 var errNoDefaultBase = errors.New("invalid git base: unable to resolve default base")
 
-// defaultBase is the base with no --base: the fork point from the configured trunk (Trunk), then main, then master
-// (forked=true), else HEAD~1 (forked=false) — on the trunk or default branch itself, or with none of them. A
-// configured trunk that cannot be used is an error, never a fallback to main.
+// defaultBase is the base with no --base: the fork point from the configured trunk (trunkForHead), then main, then
+// master (forked=true), else HEAD~1 (forked=false) — on the default branch itself, or with none of them. A configured
+// trunk that cannot be used is an error, never a fallback to main.
 func defaultBase(root string) (base string, forked bool, err error) {
 	// These two run BEFORE the loop, and discarding their errors undid the guard below twice
 	// over: a stuck git burned two more full deadlines before the abort could fire, and — worse —
@@ -349,15 +349,23 @@ func defaultBase(root string) (base string, forked bool, err error) {
 	if errors.Is(err, ErrTimeout) {
 		return "", false, err
 	}
-	// Read after the two calls above, so a stall still stops at the first of them. Any failure here — a stall, an
-	// unreadable config, a trunk that is not a local branch — aborts: falling through to main would measure the fork
-	// point from the wrong trunk.
-	trunk, err := Trunk(root)
+	// The configured trunk, read after the two calls above so a stall still stops at the first of them. Any failure
+	// here — a stall, an unreadable config, a trunk that is not a local branch, an unreadable commit — aborts: falling
+	// through to main would measure the fork point from the wrong trunk. Unset, or standing on a trunk, nothing below
+	// changes. The fork point from the trunk is the truth even when it is HEAD (a branch cut from it with no commits
+	// of its own); HEAD sharing no history with it falls through to main and master.
+	trunk, err := trunkForHead(root)
 	if err != nil {
 		return "", false, err
 	}
-	for _, candidate := range baseCandidates(trunk) {
-		base, err := git(root, "merge-base", "HEAD", candidate.rev)
+	if trunk != "" {
+		base, ok, err := trunkForkPoint(root, trunk)
+		if err != nil || ok {
+			return base, ok, err
+		}
+	}
+	for _, name := range []string{"main", "master"} {
+		base, err := git(root, "merge-base", "HEAD", name)
 		if errors.Is(err, ErrTimeout) {
 			// A stall aborts resolution rather than falling through to the next candidate. Every
 			// candidate would spend the full deadline — three of them, so a stale index.lock held
@@ -384,7 +392,7 @@ func defaultBase(root string) (base string, forked bool, err error) {
 		// Falling through to HEAD~1 there would hand it the default branch's last commit as its
 		// own work, and the hook would block on files the session never touched — which is how a
 		// fix for one empty range becomes a false blocker in the other.
-		if candidate.isCurrent(branch) {
+		if branch == name {
 			break
 		}
 		return base, true, nil

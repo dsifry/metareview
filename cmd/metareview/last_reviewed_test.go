@@ -291,22 +291,22 @@ func TestLastReviewedFromAConfiguredTrunk(t *testing.T) {
 		t.Fatalf("pr-ready --base last-reviewed reviewed from %s, want %s", base, reviewed)
 	}
 	// With no review of another scope, the refusal points at the configured trunk.
-	if code, _, errOut := runCLI(t, root, nil, "review", "checkpoint", "--scope", "task-done"); code != 2 || !strings.Contains(errOut, "e.g. --base sprint1/integration)") {
+	if code, _, errOut := runCLI(t, root, nil, "review", "checkpoint", "--scope", "task-done"); code != 2 || !strings.Contains(errOut, "e.g. --base sprint1/integration, or main or master if HEAD") {
 		t.Fatalf("configured, no task-done review: %d %q", code, errOut)
 	}
 
-	// On the trunk itself there is no fork point, and the refusal names the configured trunk.
-	gitIn(t, root, "checkout", "-q", "sprint1/integration")
+	// Detached at the trunk's tip there is no fork point, and the refusal names the configured trunk.
+	gitIn(t, root, "checkout", "-q", "--detach", "sprint1/integration")
 	if code, _, errOut := runCLI(t, root, nil, "review", "checkpoint", "--scope", "pr-ready"); code != 2 ||
 		!strings.Contains(errOut, "sprint1/integration (metareview.trunk), main or master") {
-		t.Fatalf("on the trunk: %d %q", code, errOut)
+		t.Fatalf("detached at the trunk: %d %q", code, errOut)
 	}
 	gitIn(t, root, "checkout", "-q", "feat")
 
 	// A trunk that does not exist is a clear error, for the checkpoint and the incremental gate alike.
 	gitIn(t, root, "config", "metareview.trunk", "sprint2/integration")
 	for _, args := range [][]string{{"review", "checkpoint", "--scope", "pr-ready"}, {"review", "pr-ready", "--base", "last-reviewed"}} {
-		if code, _, errOut := runCLI(t, root, nil, args...); code == 0 || !strings.Contains(errOut, "no local branch refs/heads/sprint2/integration") {
+		if code, _, errOut := runCLI(t, root, nil, args...); code != 2 || !strings.Contains(errOut, "no local branch refs/heads/sprint2/integration") {
 			t.Fatalf("%v with a missing trunk: code=%d stderr=%q", args, code, errOut)
 		}
 	}

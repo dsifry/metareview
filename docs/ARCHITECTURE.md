@@ -349,14 +349,21 @@ Enforces review-before-push **in git**, not in a command-string parser (which is
   One recorded with `--base main` after main advanced holds main's tip, a different diff, so it no longer matches
   and the review is re-recorded.
 - **A configured trunk (`metareview.trunk`):** the default base (no `--base`) and `gitcontext.ForkPoint` measure
-  the branch from the trunk it forks from. `gitcontext.Trunk` reads `METAREVIEW_TRUNK`, else `git config
-  metareview.trunk` (per clone, or per worktree with `extensions.worktreeConfig`), and `defaultBase` tries that
-  branch — by its full `refs/heads/` name — before `main` and `master`. Unset, the candidates are exactly `main`,
-  `master`. Git config, not a flag, so the git hooks, the Stop gate and `status` resolve the same fork point as
-  the gate. It fails closed: a value that is not a local branch is `ErrTrunk`, and a config read that fails or
-  stalls aborts, never falling back to main (which would scope the branch from the wrong fork point). Standing on
-  the trunk keeps the empty-range guard (HEAD~1, no fork point), as standing on main does. An explicit `--base`
-  never consults it.
+  a branch from the trunk it forks from. `gitcontext.Trunk` reads `METAREVIEW_TRUNK`, else `git config
+  metareview.trunk` (set it with `--local`, or per worktree with `extensions.worktreeConfig`; a `--global` value
+  applies to every repository and fails closed in each one without that branch). `defaultBase` takes
+  `merge-base(HEAD, refs/heads/<trunk>)` (the full ref, so a same-named tag never stands in) before trying `main`
+  and `master`, which it tries exactly as before, through the unchanged loop. Only branches cut from the trunk are
+  measured from it: when HEAD is on the trunk itself, on `main` or on `master` (read by `symbolic-ref`, never the
+  abbreviated name a tag can disguise), resolution is exactly the unset one, so the trunk keeps its own fork point
+  from main and main keeps its HEAD~1 guard. HEAD sharing no history with the trunk (merge-base exit 1) falls
+  through to main and master. It fails closed: a value that is not a local branch is `ErrTrunk` (`--base
+  last-reviewed` exits 2 on it), and a config read, `symbolic-ref` or trunk merge-base that fails or stalls aborts,
+  never falling back to main. Git config, not a flag, so the git hooks, the Stop gate and `status` resolve the same
+  fork point as the gate; the env var reaches a hook only if the process running it inherits it. An explicit
+  `--base` does not consult it for the reviewed diff, but `last-reviewed`, the incremental pr-ready blocker scope
+  and the branch scoping of findings and runs (`scope.Load`, through `ForkPoint`) always do. With an unusable trunk
+  `scope.Load` leaves the scope unknown, which puts everything in scope and fails toward blocking.
 - **Incremental review, `--base last-reviewed` (#176):** a reserved token for task-done, epic-ready, pr-ready and
   `record-lenses`; `review checkpoint --scope <s>` prints what it resolves to. `reviewstate.Checkpoint` derives it
   from the review-evidence markers in this checkout's `runs.jsonl` (no new state): the **nearest** head that is a

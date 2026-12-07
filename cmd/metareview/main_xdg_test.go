@@ -13,6 +13,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	_ = os.Setenv("XDG_DATA_HOME", dir)
+	_ = os.Unsetenv("METAREVIEW_TRUNK") // the hooks under test inherit it; a developer's export must not move their base
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)

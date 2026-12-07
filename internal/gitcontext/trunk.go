@@ -72,34 +72,53 @@ func TrunkLabel(root string) string {
 	if source != TrunkEnv {
 		source = TrunkConfigKey
 	}
-	return name + " (" + source + "), main or master"
-}
-
-// baseCandidate is one branch the default base is measured from.
-type baseCandidate struct {
-	name string // the branch name, as `rev-parse --abbrev-ref HEAD` spells it when standing on it
-	rev  string // what merge-base is given
-	// exact marks the configured trunk, which is always named by its full ref: a tag or a remote-tracking ref
-	// sharing its name must not stand in for it. main and master keep the short names they have always used.
-	exact bool
-}
-
-// isCurrent reports whether branch (the abbrev-ref of HEAD) is this candidate. With a tag of the same name git spells
-// the branch heads/<name>; that is recognised for the configured trunk.
-func (c baseCandidate) isCurrent(branch string) bool {
-	return branch == c.name || (c.exact && branch == "heads/"+c.name)
-}
-
-// baseCandidates is the ordered list the default base tries: the configured trunk, if any, then main and master.
-func baseCandidates(trunk string) []baseCandidate {
-	var out []baseCandidate
-	if trunk != "" {
-		out = append(out, baseCandidate{name: trunk, rev: "refs/heads/" + trunk, exact: true})
-	}
-	for _, name := range []string{"main", "master"} {
-		if name != trunk {
-			out = append(out, baseCandidate{name: name, rev: name})
+	names := []string{name + " (" + source + ")"}
+	for _, branch := range []string{"main", "master"} {
+		if branch != name {
+			names = append(names, branch)
 		}
 	}
-	return out
+	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
+}
+
+// trunkForHead is the configured trunk to measure HEAD from, or "" when there is none — or when HEAD stands on the
+// trunk itself, main or master. A trunk measures the branches cut from it, not the trunks: on the trunk, resolution
+// stays exactly what it is unconfigured (its own fork point from main, so blockers raised on its history stay in
+// scope), and on main or master it keeps their HEAD~1 empty-range guard. Which branch HEAD is on is read by its full
+// ref: a tag can make `rev-parse --abbrev-ref` spell a branch heads/<name> or refs/heads/<name>, and a misread
+// there is an empty range — a bypassed gate. Detached, HEAD is on no branch and the trunk applies.
+func trunkForHead(root string) (string, error) {
+	trunk, err := Trunk(root)
+	if err != nil || trunk == "" {
+		return "", err
+	}
+	current, err := git(root, "symbolic-ref", "-q", "HEAD")
+	var exit *gitExitError
+	if errors.As(err, &exit) && exit.code == 1 { // detached
+		return trunk, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("reading the branch HEAD is on, to measure it from the trunk %s: %w", trunk, err)
+	}
+	for _, branch := range []string{trunk, "main", "master"} {
+		if current == "refs/heads/"+branch {
+			return "", nil
+		}
+	}
+	return trunk, nil
+}
+
+// trunkForkPoint is merge-base(HEAD, refs/heads/<trunk>) — by its full ref, so a tag or remote-tracking ref sharing the
+// trunk's name never stands in for it — and false when they share no history (git's exit 1), in which case the
+// trunk does not apply and main and master are tried. Any other failure (a stall, an unreadable commit) aborts.
+func trunkForkPoint(root, trunk string) (string, bool, error) {
+	base, err := git(root, "merge-base", "HEAD", "refs/heads/"+trunk)
+	var exit *gitExitError
+	if errors.As(err, &exit) && exit.code == 1 {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("merge-base with the trunk %s: %w", trunk, err)
+	}
+	return base, base != "", nil
 }

@@ -32,3 +32,22 @@ func TestBranchGateWithAMissingTrunkBlocks(t *testing.T) {
 		t.Fatalf("must_clear must name the missing trunk: %+v", got.MustClear)
 	}
 }
+
+// Codex's reproduction: standing on the configured trunk with tags named <trunk> and heads/<trunk>, git abbreviates
+// the branch as refs/heads/<trunk>. A check on that spelling read HEAD as off the trunk, measured from the trunk to
+// itself, and the push gate passed an empty range. On the trunk, resolution is as unset, so the push gate blocks.
+func TestPushGateOnTheTrunkWithLookAlikeTagsBlocks(t *testing.T) {
+	root, base, _ := gitRepo(t) // on work, one unreviewed commit past main
+	for _, args := range [][]string{{"config", "metareview.trunk", "work"}, {"tag", "work"}, {"tag", "heads/work"}} {
+		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v %s", args, err, out)
+		}
+	}
+	if got, err := ResolveBranchScope(root, "", nil); err != nil || got.Base != base || len(got.Files) == 0 {
+		t.Fatalf("on the trunk the range is its own fork from main: %+v %v, want base %s", got, err, base)
+	}
+	blocked, msg, err := PushGate(root, "", nil)
+	if err != nil || !blocked || !strings.Contains(msg, "a.go") {
+		t.Fatalf("the push gate must block the unreviewed commit: blocked=%v msg=%q err=%v", blocked, msg, err)
+	}
+}
