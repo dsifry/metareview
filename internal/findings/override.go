@@ -156,8 +156,9 @@ func GrantOverrideDetail(root, findingID string, grant OverrideGrant) (GrantDeta
 			next := "Next: " + grantByAnother(*record)
 			if strings.TrimSpace(record.OverrideEscalation) != "" {
 				// A closed row that kept its lift request (#147) takes the lift afresh (fixedWithEscalation).
-				next += " Or the agent re-files the lift under its own --by (a fixed finding or a superseded " +
-					"mutation-freshness row takes it afresh), and then the person this request names can grant it."
+				// Conditional, so the agent refused on a request it filed itself is never told it may grant.
+				next += " If an agent filed this request under your name, it can re-file the lift under its own --by (a " +
+					"fixed finding or a superseded mutation-freshness row takes it afresh), and you can then grant it."
 			}
 			if record.Status == StatusOverridePending {
 				next = "A pending request cannot be re-filed under any name. Next: " + pendingWayOut(*record)

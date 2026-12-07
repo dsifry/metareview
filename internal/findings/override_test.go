@@ -925,8 +925,9 @@ func TestAClosedFindingRefusalStaysPlain(t *testing.T) {
 }
 
 // A request that a fix then closed (fixed, its requester and escalation kept) is no longer pending: the requester's
-// grant is still refused, but the refusal names only the grant by someone else — no re-filing, no fix to make.
-func TestTheRequesterRefusalOnAFixedRequestNamesOnlyTheGrant(t *testing.T) {
+// grant is still refused, and the refusal names the grant by someone else plus, conditionally, the re-file a closed
+// row allows — so an agent refused on its own request is not told it may grant after re-filing.
+func TestTheRequesterRefusalOnAFixedRequestNamesTheGrantAndTheRefile(t *testing.T) {
 	root := t.TempDir()
 	row := openBlocker("mrvf-1")
 	row.Status, row.FixedInRunID = "fixed", "mrv-run-2"
@@ -936,10 +937,11 @@ func TestTheRequesterRefusalOnAFixedRequestNamesOnlyTheGrant(t *testing.T) {
 	if err == nil {
 		t.Fatal("the requester cannot grant")
 	}
-	// The row still carries a lift request (--escalation), so the refusal also names the re-file path a closed row
-	// allows: the agent files the lift afresh under its own --by, and the person this request names can then grant it.
-	checkMessage(t, err, []string{"someone other than orchestrator", "the agent re-files the lift under its own --by",
-		"then the person this request names can grant it"}, []string{"re-filed", "--previous-run", "moves on"})
+	// The row still carries a lift request (--escalation), so the refusal also names, conditionally, the re-file path a
+	// closed row allows: if an agent filed it under the refused person's name, the agent re-files and that person grants.
+	checkMessage(t, err, []string{"someone other than orchestrator",
+		"If an agent filed this request under your name, it can re-file the lift under its own --by", "and you can then grant it"},
+		[]string{"cannot be re-filed", "--previous-run", "moves on", "the person this request names"})
 }
 
 // GrantOverrideDetail reports, from the very row it granted, whether no request is on record for it — the grant the
@@ -1041,9 +1043,9 @@ func TestPendingRefusalsFlattenTheRequester(t *testing.T) {
 	}
 }
 
-// A superseded freshness row that kept its --escalation request is not pending: the requester's grant is refused, but
-// the refusal names only the grant by someone else — nothing about re-filing or fresh evidence.
-func TestTheRequesterRefusalOnASupersededFreshnessRequestNamesOnlyTheGrant(t *testing.T) {
+// A superseded freshness row that kept its --escalation request is not pending: the requester's grant is refused with
+// the grant by someone else and the conditional re-file — nothing about a pending request or fresh evidence.
+func TestTheRequesterRefusalOnASupersededFreshnessRequestIsNotPending(t *testing.T) {
 	root := t.TempDir()
 	row := openBlocker("mrvf-1")
 	row.Status, row.Fingerprint = StatusSuperseded, "mutation:stale:gremlins:x"
@@ -1053,5 +1055,21 @@ func TestTheRequesterRefusalOnASupersededFreshnessRequestNamesOnlyTheGrant(t *te
 	if err == nil {
 		t.Fatal("the requester cannot grant")
 	}
-	checkMessage(t, err, []string{"someone other than orchestrator"}, []string{"re-filed", "--mutation-report", "pending"})
+	checkMessage(t, err, []string{"someone other than orchestrator", "it can re-file the lift under its own --by"},
+		[]string{"cannot be re-filed", "--mutation-report", "pending"})
+}
+
+// The requester's refused grant on a PENDING request that carries --escalation says it cannot be re-filed, and never
+// offers the re-file hint a closed row gets.
+func TestTheRequesterRefusalOnAPendingEscalationRequestOffersNoRefile(t *testing.T) {
+	root := t.TempDir()
+	seedRecord(t, root, openBlocker("mrvf-1"))
+	if err := RequestOverride(root, "mrvf-1", OverrideRequest{By: "pat@example.com", Reason: "lift the escalated run", Escalation: "mrv-run-1", Now: "t1"}); err != nil {
+		t.Fatal(err)
+	}
+	err := GrantOverride(root, "mrvf-1", OverrideGrant{By: "pat@example.com", Reason: "granting my own request", Now: "t2"})
+	if err == nil {
+		t.Fatal("the requester cannot grant")
+	}
+	checkMessage(t, err, []string{"cannot be re-filed under any name"}, []string{"it can re-file the lift"})
 }
