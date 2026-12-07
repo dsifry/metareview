@@ -423,9 +423,12 @@ Enforces review-before-push **in git**, not in a command-string parser (which is
 - **Overrides** (`override request` / `grant`): requesting does NOT clear the gate; granting must come from
   **outside** the workflow (a human/authority) — the requester cannot grant. `--by` is audit metadata, not
   authentication. An override is never a fix (`fixedInRunId` stays empty). The refusals (requester grants; a pending
-  request re-filed) name the way out per row kind (`findings.pendingWayOut`): a grant by someone else, or the row's own
-  close — a `--previous-run` fix, or a fresh run at a new head once the chain escalated (runchain refuses the chain then;
-  the escalation reset closes it); fresh evidence for a freshness row; a run closure once its run moves on. A
+  request re-filed) name the way out per row kind (`findings.pendingWayOut`, whose comment lists each case and the code it
+  mirrors): a grant by someone else, or the row's own close — a finding's `--previous-run` fix, or a fresh run at a new
+  head once its chain escalated (runchain refuses the chain then; the escalation reset closes it, and the escalated log
+  still needs a granted `--escalation` override); none for an `--escalation` request (only a grant lifts it); a
+  `--previous-run` chain naming an imported row's run; fresh evidence for a freshness row; a run no longer raising
+  pr-ready's summary; a run closure once its run moves on. The refusals carry no ready-to-paste grant command. A
   `--by` defaulted to git `user.email`, and a grant with no request on record (`GrantOverrideDetail`, the row the §9.7
   `learning.selfServed` flags), each print a note. `override --help` prints the roles. **Closing an abandoned FSM run (#179):**
   `override request|grant <run-id>` on a run of the store left in a non-terminal state files a closure row

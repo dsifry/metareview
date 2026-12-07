@@ -275,18 +275,24 @@ Pitfalls:
 - **Don't file a request in a human's name.** That human can then never grant it. Without `--by`, the actor is the
   checkout's `git config user.email`, which in a human's checkout is the human's, so an agent passes its own `--by`.
   The CLI prints a note when `--by` was defaulted, on a request or a grant.
-- **A pending request can't be re-filed, under any name**: `finding … is override-pending, not open`. Its ways out:
-  - a grant by someone other than its requester;
-  - or the row closing on its own: fix the finding and re-run its gate, with `--previous-run <run-id>` if that run did
-    not escalate, or as a fresh run at a new commit (a new head) if it did (`--previous-run` is refused once a run has
-    escalated, and the fresh run at a new head resets the escalated chain). A run that no longer raises the finding
-    closes it as fixed;
-  - a mutation-freshness row instead closes when a gate run with fresh `--mutation-report` evidence no longer raises it,
-    and pr-ready's "Unresolved review blockers" summary when a pr-ready run no longer raises it;
-  - a request to lift the escalation of an already-fixed finding is lifted only by a grant;
-  - an abandoned run's closure takes a fresh request once the run moves on.
+- **A pending request can't be re-filed, under any name**: `finding … is override-pending, not open`. It has two
+  ways out: a grant by someone other than its requester, or the row closing on its own. The refusal names how the
+  row in hand closes:
 
-  The refusal names the way out for the row in hand.
+  | Row | How it closes without a grant |
+  |---|---|
+  | A finding | Fix it and re-run its gate with `--previous-run <run-id>`; a run that no longer raises it closes it as fixed. If that run ESCALATED, `--previous-run` is refused: commit the fix and run the gate fresh at a new commit (a new head), which closes it as fixed. |
+  | A request carrying `--escalation <run-id>` | It doesn't: the escalated run keeps blocking until a granted `--escalation` override lifts it. |
+  | A row imported from a committed review log | Only a `--previous-run` chain naming the run that raised it, where this clone holds that run. |
+  | A mutation-freshness row | A gate run with fresh `--mutation-report` evidence that no longer raises it supersedes it. |
+  | pr-ready's "Unresolved review blockers" summary | A pr-ready run that no longer raises it supersedes it. |
+  | An abandoned run's closure | Once the run moves on, a fresh request is taken. |
+
+- **A request filed under the wrong name** (say, an agent's request in the human's name) can't be re-filed while it
+  is pending, and the person it names can't grant it. Either someone else grants it, or the finding is fixed so the
+  row closes, as above. After an escalation the fix doesn't lift the run's hard stop, so the agent then requests the
+  lift under its own name (`metareview override request <id> --by "<agent name>" --escalation <run-id> --reason …`;
+  a fixed finding takes that request afresh) and the human grants it.
 - **The agent driving the run never grants**, not even in a human's name. A grant with no request is accepted, but it
   is recorded as self-served, and the CLI prints a note saying so.
 

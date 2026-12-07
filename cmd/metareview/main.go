@@ -1440,9 +1440,11 @@ Recommended flow:
 Pitfalls:
   - Never file a request in a human's name: that human can then never grant it.
   - A pending request cannot be re-filed, under any name. Its ways out are a grant by someone other than its
-    requester, or the row closing on its own: fix the finding and re-run its gate, with --previous-run <run-id>
-    if that run did not escalate, or as a fresh run at a new commit (a new head) if it did. (A mutation-freshness
-    row closes on fresh --mutation-report evidence; an abandoned run's closure once the run moves on.)
+    requester, or the row closing on its own; the refusal names how for the row in hand. For an ordinary finding:
+    fix it and re-run its gate with --previous-run <run-id>. If that run escalated, --previous-run is refused:
+    commit the fix and run the gate fresh at a new commit (a new head), which closes the row as fixed, then
+    request the escalation's lift under your own name (override request <id> --escalation <run-id>) for a
+    human to grant. That is also the way back from a request filed under the wrong name.
   - A grant with no request is accepted, but it is recorded as self-served (§9.7). The agent driving the run
     never grants, not even in a human's name.
 `

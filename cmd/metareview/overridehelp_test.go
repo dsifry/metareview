@@ -26,10 +26,12 @@ func TestOverrideHelpExplainsRequesterAndGranter(t *testing.T) {
 			"metareview override request <finding-id|run-id>",
 			"under its OWN name",
 			"git config user.email",
-			"a human, or an\n           authority explicitly designated as one",
+			"authority explicitly designated",
 			"can then never grant it",
 			"cannot be re-filed",
 			"a new commit (a new head)",
+			"--escalation <run-id>",
+			"the refusal names",
 			"self-served",
 			"§4.1", "§9.7",
 		} {
@@ -58,8 +60,10 @@ func TestOverrideHelpNeverSwallowsAnOptionValue(t *testing.T) {
 	if code, _, e := runCLI(t, root, nil, "override", "grant", id, "--by", "maintainer", "--reason", "a reason long enough to record", "-h"); code != 2 || !strings.Contains(e, "Unknown option: -h") {
 		t.Fatalf("a stray -h after the ID: code=%d e=%q", code, e)
 	}
-	if code, _, e := runCLI(t, root, nil, "override", "list", "--pending", "--help"); code != 2 || !strings.Contains(e, "Unknown option: --help") {
-		t.Fatalf("list --help: code=%d e=%q", code, e)
+	for _, args := range [][]string{{"override", "list", "--help"}, {"override", "list", "--pending", "-h"}} {
+		if code, _, e := runCLI(t, root, nil, args...); code != 2 || !strings.Contains(e, "Unknown option: -") {
+			t.Fatalf("%v: code=%d e=%q", args, code, e)
+		}
 	}
 	if code, out, e := runCLI(t, root, nil, "override", "request", id, "--by", "claude-agent", "--reason", "a reason long enough to record", "--escalation", "-h"); code != 0 || !strings.Contains(out, "override requested by claude-agent") {
 		t.Fatalf("--escalation -h is a value: code=%d out=%q e=%q", code, out, e)
@@ -117,7 +121,7 @@ func TestOverrideGrantNotesAMissingRequest(t *testing.T) {
 	if code, _, e := runCLI(t, root, nil, "override", "request", id, "--by", "claude-agent", "--reason", "stepped outside the workflow deliberately"); code != 0 {
 		t.Fatalf("request: code=%d e=%q", code, e)
 	}
-	if code, _, e := runCLI(t, root, nil, "override", "grant", id, "--by", "maintainer", "--reason", "exception accepted by maintainer"); code != 0 || strings.Contains(e, "no request is on record") {
-		t.Fatalf("requested grant: code=%d e=%q", code, e)
+	if code, _, e := runCLI(t, root, nil, "override", "grant", id, "--by", "maintainer", "--reason", "exception accepted by maintainer"); code != 0 || strings.Contains(e, "no request is on record") || strings.Contains(e, "defaulted") {
+		t.Fatalf("requested grant with an explicit --by: no note: code=%d e=%q", code, e)
 	}
 }
