@@ -240,8 +240,8 @@ A blocking finding is normally cleared by fixing it. When the workflow is delibe
 record it rather than working around it:
 
 ```bash
-metareview override request <finding-id> --reason "<why the workflow was exited>"
-metareview override grant   <finding-id> --reason "<why the exception is accepted>"
+metareview override request <finding-id> --by "<agent name>" --reason "<why the workflow was exited>"
+metareview override grant   <finding-id> --by "<their name>" --reason "<why the exception is accepted>"
 metareview override list [--pending]
 ```
 
@@ -282,7 +282,7 @@ Pitfalls:
   | Row | Its own way out (besides a grant) |
   |---|---|
   | A finding | Fix it and re-run its gate with `--previous-run <run-id>`; a run that no longer raises it closes it as fixed. If that run ESCALATED, `--previous-run` is refused: commit the fix and run the gate fresh at a new commit (a new head), which closes it as fixed. |
-  | A fixed finding re-requested to lift its run's hard stop | Only a grant lifts the stop. (A fresh gate run at a commit later than the one that fixed it closes the request as fixed again, so the agent can re-file it under its own name; for an imported row, only a `--previous-run` chain naming its run does.) |
+  | A fixed finding re-requested to lift its run's hard stop | Only a grant lifts the stop. (A fresh gate run at a commit later than the one that fixed it closes the request as fixed again when the row's own run escalated, and otherwise a `--previous-run` chain naming that run does, so the agent can re-file it under its own name; for an imported row, only that chain does.) |
   | A row imported from a committed review log | A `--previous-run` chain naming the run that raised it, where this clone holds that run and it did not escalate. A fresh run never closes it. |
   | A mutation-freshness row | A gate run with fresh `--mutation-report` evidence that no longer raises it supersedes it. |
   | pr-ready's "Unresolved review blockers" summary | A pr-ready run that no longer raises it supersedes it. |

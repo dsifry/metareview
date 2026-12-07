@@ -185,8 +185,8 @@ const overrideSpec = "docs/specs/2026-08-31-pins-and-bug-class.md"
 // Each case mirrors the code that owns it, and must change with it:
 //   - a run closure: it stays pending, and a fresh request is taken once its run moves on (staleClosure);
 //   - a fixed finding re-requested to lift its run's hard stop (#147): only a grant lifts the stop, and a fresh run at a
-//     commit later than its recorded head closes the request as fixed again (resetFinding), so it can be re-filed —
-//     except an imported row, which only a --previous-run chain naming its run closes;
+//     commit later than its recorded head closes the request as fixed again when its own run escalated (resetFinding),
+//     else a --previous-run chain naming its run does, so it can be re-filed — an imported row only by that chain;
 //   - a row imported from a committed log (#188): only a --previous-run chain naming its run (Reconcile), which needs
 //     that run in this clone's run records and not escalated (runchain.Resolve, ChainTo);
 //   - a mutation-freshness row: superseded by fresh evidence (supersedesFreshness);
@@ -210,8 +210,9 @@ func pendingWayOut(record Record) string {
 			return out + "Only a --previous-run chain naming " + record.RunID + " closes this request as fixed again, where " +
 				"this clone holds that run and it did not escalate; then the lift can be re-filed under the right name."
 		}
-		return out + "A fresh gate run at a commit later than the one that fixed it closes this request as fixed again " +
-			"(the escalation reset), after which the lift can be re-filed under the right name."
+		return out + "A fresh gate run at a commit later than the one that fixed it closes this request as fixed again if " +
+			record.RunID + ", the run that raised it, escalated (the escalation reset); otherwise a --previous-run chain " +
+			"naming " + record.RunID + " does. Then the lift can be re-filed under the right name."
 	case strings.HasPrefix(record.Fingerprint, ImportedFingerprintPrefix):
 		out += "Or fix it and re-run its gate with --previous-run naming " + record.RunID + ", which works only where this " +
 			"clone holds that run and it did not escalate: a fresh run never closes a row imported from a committed review log."

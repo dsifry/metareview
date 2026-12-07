@@ -862,14 +862,15 @@ func TestAPendingRefusalNamesEachRowKindsOwnWayOut(t *testing.T) {
 	checkMessage(t, pendingRefusal(t, fixed, nil),
 		[]string{"someone other than Pat Human", "already fixed", "lift the hard stop named by mrv-run-1 escalated",
 			"only if that text is the run's ID", "only a grant does that",
-			"A fresh gate run at a commit later than the one that fixed it closes this request"},
-		[]string{"--previous-run", "supersedes", "--mutation-report", "\n", "every blocker its log lists"})
+			"A fresh gate run at a commit later than the one that fixed it closes this request as fixed again if mrv-run-1",
+			"otherwise a --previous-run chain naming mrv-run-1 does"},
+		[]string{"--previous-run <run-id>", "supersedes", "--mutation-report", "\n", "every blocker its log lists"})
 	// An imported fixed row (#188) is never closed by the reset: only a --previous-run chain naming its run.
 	importedFixed := fixed
 	importedFixed.ID, importedFixed.RunID, importedFixed.Fingerprint = "mrvf-9", "mrv-run-9", ImportedFingerprintPrefix+"mrvf-9"
 	checkMessage(t, pendingRefusal(t, importedFixed, nil),
 		[]string{"already fixed", "only a grant does that", "Only a --previous-run chain naming mrv-run-9"},
-		[]string{"A fresh gate run at a commit later"})
+		[]string{"A fresh gate run at a commit later", "every blocker its log lists", "names the escalation"})
 
 	// --escalation is free text: a request carrying one keeps its row kind's own way out (a superseded freshness row,
 	// #147, is superseded again by fresh evidence; an open finding is fixed), and the message adds when a hard stop
@@ -1034,4 +1035,19 @@ func TestPendingRefusalsFlattenTheRequester(t *testing.T) {
 			t.Fatalf("got %v", err)
 		}
 	}
+}
+
+// A superseded freshness row that kept its --escalation request is not pending: the requester's grant is refused, but
+// the refusal names only the grant by someone else — nothing about re-filing or fresh evidence.
+func TestTheRequesterRefusalOnASupersededFreshnessRequestNamesOnlyTheGrant(t *testing.T) {
+	root := t.TempDir()
+	row := openBlocker("mrvf-1")
+	row.Status, row.Fingerprint = StatusSuperseded, "mutation:stale:gremlins:x"
+	row.OverrideRequestedBy, row.OverrideEscalation = "orchestrator", "mrv-run-1"
+	seedRecord(t, root, row)
+	err := GrantOverride(root, "mrvf-1", OverrideGrant{By: "orchestrator", Reason: "lifting my own escalation", Now: "t"})
+	if err == nil {
+		t.Fatal("the requester cannot grant")
+	}
+	checkMessage(t, err, []string{"someone other than orchestrator"}, []string{"re-filed", "--mutation-report", "pending"})
 }
