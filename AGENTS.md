@@ -37,8 +37,8 @@ epic-ready reviews the **integration diff** (base..HEAD, the union of the childr
 as context; drive it with `fsm --workflow epic-review-loop` (lenses apply `rubrics/epic-ready-review-rubric.md`,
 independent of the pr-ready/task-done set). `--base <branch>` resolves to `merge-base(HEAD, <branch>)` and
 `--base <sha|HEAD~n>` to that exact commit, identically in the gate, the workflow and the recorder (#175). With no
-`--base`, and for `--base last-reviewed`'s fork point, the trunk is `git config metareview.trunk <branch>` (or
-`METAREVIEW_TRUNK`) when set, else main, else master; a configured trunk that is not a local branch is an error. A dirty tree blocks on `working-tree-unattested`; commit first.
+`--base`, and for `--base last-reviewed`'s fork point, a branch cut from the trunk `git config metareview.trunk <branch>`
+(or `METAREVIEW_TRUNK`) names is measured from it, everything else from main, else master; a configured trunk that is not a local branch is an error. A dirty tree blocks on `working-tree-unattested`; commit first.
 
 Use `go run ./cmd/metareview ...` when running from a source checkout without a built `bin/metareview`.
 

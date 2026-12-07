@@ -332,9 +332,16 @@ func resolveBase(root, requestedBase string) (string, error) {
 // as "no fork point"; every other defaultBase error aborts.
 var errNoDefaultBase = errors.New("invalid git base: unable to resolve default base")
 
-// defaultBase is the base with no --base: the fork point from the configured trunk (trunkForHead), then main, then
-// master (forked=true), else HEAD~1 (forked=false) — on the default branch itself, or with none of them. A configured
-// trunk that cannot be used is an error, never a fallback to main.
+// defaultBase is the base with no --base: the fork point from the configured trunk when HEAD was cut from it
+// (trunkForHead, trunkForkPoint), else the fork point from main, then master (forked=true), else HEAD~1
+// (forked=false) — on the default branch itself, or with neither branch. A configured trunk that cannot be used is
+// an error, never a fallback to main.
+//
+// The trunk's fork point T is used only when it says more than main does: T is not HEAD (a trunk that already holds
+// all of HEAD — a branch the trunk was cut from or has merged, or one cut from it with no commits yet — would measure
+// an empty range), and T is not an ancestor of the fork point from main (a hotfix cut from main after the trunk left
+// it forked from main, not from the trunk). Otherwise, and whenever no trunk applies, resolution is exactly the
+// unconfigured one.
 func defaultBase(root string) (base string, forked bool, err error) {
 	// These two run BEFORE the loop, and discarding their errors undid the guard below twice
 	// over: a stuck git burned two more full deadlines before the abort could fire, and — worse —
@@ -351,19 +358,43 @@ func defaultBase(root string) (base string, forked bool, err error) {
 	}
 	// The configured trunk, read after the two calls above so a stall still stops at the first of them. Any failure
 	// here — a stall, an unreadable config, a trunk that is not a local branch, an unreadable commit — aborts: falling
-	// through to main would measure the fork point from the wrong trunk. Unset, or standing on a trunk, nothing below
-	// changes. The fork point from the trunk is the truth even when it is HEAD (a branch cut from it with no commits
-	// of its own); HEAD sharing no history with it falls through to main and master.
-	trunk, err := trunkForHead(root)
+	// through to main would measure the fork point from the wrong trunk.
+	trunk, err := trunkForHead(root, head)
 	if err != nil {
 		return "", false, err
 	}
+	trunkBase := ""
 	if trunk != "" {
-		base, ok, err := trunkForkPoint(root, trunk)
-		if err != nil || ok {
-			return base, ok, err
+		var ok bool
+		if trunkBase, ok, err = trunkForkPoint(root, trunk); err != nil {
+			return "", false, err
+		}
+		if !ok || trunkBase == head {
+			trunkBase = ""
 		}
 	}
+	base, forked, err = mainBase(root, head, branch)
+	if trunkBase == "" {
+		return base, forked, err
+	}
+	if err != nil && !errors.Is(err, errNoDefaultBase) {
+		return "", false, err
+	}
+	if forked && base != trunkBase {
+		fromMain, err := IsAncestor(root, trunkBase, base)
+		if err != nil {
+			return "", false, err
+		}
+		if fromMain {
+			return base, forked, nil
+		}
+	}
+	return trunkBase, true, nil
+}
+
+// mainBase is the unconfigured default base: the fork point from main, then master (forked=true), else HEAD~1
+// (forked=false) — on the default branch itself, or with neither branch.
+func mainBase(root, head, branch string) (string, bool, error) {
 	for _, name := range []string{"main", "master"} {
 		base, err := git(root, "merge-base", "HEAD", name)
 		if errors.Is(err, ErrTimeout) {
@@ -397,7 +428,7 @@ func defaultBase(root string) (base string, forked bool, err error) {
 		}
 		return base, true, nil
 	}
-	base, err = git(root, "rev-parse", "HEAD~1")
+	base, err := git(root, "rev-parse", "HEAD~1")
 	if errors.Is(err, ErrTimeout) {
 		return "", false, err
 	}
@@ -650,9 +681,10 @@ func IsAncestor(root, ancestor, descendant string) (bool, error) {
 	return err == nil, err
 }
 
-// ForkPoint returns where HEAD forked from the configured trunk (Trunk), else main or master, and false when there
-// is no such point (HEAD is on the trunk or default branch or reachable from it, or none of them exists) — the
-// default base's HEAD~1 fallback, or HEAD itself, is never a fork point. A stall or an unusable configured trunk
+// ForkPoint returns where HEAD forked from the configured trunk when it was cut from it, else from main or master
+// (defaultBase), and false when there is no such point (HEAD is on the default branch or reachable from it, or no
+// candidate exists) — the default base's HEAD~1 fallback, or HEAD itself, is never a fork point. On the trunk itself
+// it is the trunk's own fork point from main, as unconfigured. A stall, a git failure or an unusable configured trunk
 // (ErrTrunk) is an error, not "no fork point".
 func ForkPoint(root string) (string, bool, error) {
 	base, forked, err := defaultBase(root)

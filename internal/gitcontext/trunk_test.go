@@ -3,6 +3,7 @@ package gitcontext
 import (
 	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -82,28 +83,61 @@ func TestTrunkEnvironmentOverridesConfig(t *testing.T) {
 	}
 }
 
-// Standing on the trunk itself, or on main or master, resolution is exactly what it is with nothing configured: the
-// trunk measures the branches cut from it, not the trunks. On the trunk that keeps its own fork point from main, so
-// blockers raised on its history (an integration-to-main PR) stay in scope; on main it keeps the HEAD~1 empty-range
-// guard. Which branch HEAD is on is read by its full ref, so tags that make git abbreviate the branch
-// as heads/<name> or refs/heads/<name> cannot hide it.
-func TestStandingOnATrunkResolvesAsUnset(t *testing.T) {
-	r, mainFork, trunkFork := trunkRepo(t)
-	r.git("checkout", "-q", "sprint1/integration")
-	unsetBase, unsetErr := resolveBase(r.root, "")
-	unsetFork, unsetOK, _ := ForkPoint(r.root)
-	if unsetErr != nil || unsetBase != mainFork || !unsetOK || unsetFork != mainFork {
-		t.Fatalf("unset, on the trunk: base %s %v, fork %s %v; want main's fork %s", unsetBase, unsetErr, unsetFork, unsetOK, mainFork)
+// unsetResolution is the default base and fork point with the setting unset, for comparing against configured runs.
+func unsetResolution(t *testing.T, r *repo) (base, fork string, forked bool) {
+	t.Helper()
+	t.Setenv(TrunkEnv, "")
+	saved := strings.TrimSpace(gitOut(r, "config", "--get", TrunkConfigKey))
+	if saved != "" {
+		r.git("config", "--unset", TrunkConfigKey)
+		defer r.git("config", TrunkConfigKey, saved)
 	}
+	base, err := resolveBase(r.root, "")
+	if err != nil {
+		t.Fatalf("unset resolution: %v", err)
+	}
+	fork, forked, err = ForkPoint(r.root)
+	if err != nil {
+		t.Fatalf("unset fork point: %v", err)
+	}
+	return base, fork, forked
+}
+
+// gitOut runs git and returns its output, tolerating a nonzero exit.
+func gitOut(r *repo, args ...string) string {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = r.root
+	out, _ := cmd.Output()
+	return string(out)
+}
+
+// assertAsUnset checks that the configured resolution equals the unset one, the contract wherever no trunk applies.
+func assertAsUnset(t *testing.T, r *repo, what string) {
+	t.Helper()
+	wantBase, wantFork, wantForked := unsetResolution(t, r)
+	base, err := resolveBase(r.root, "")
+	fork, forked, forkErr := ForkPoint(r.root)
+	if err != nil || forkErr != nil || base != wantBase || fork != wantFork || forked != wantForked {
+		t.Fatalf("%s: base %s fork %s %v (%v, %v); want as unset: base %s fork %s %v",
+			what, base, fork, forked, err, forkErr, wantBase, wantFork, wantForked)
+	}
+}
+
+// Standing on the trunk itself, or on main or master, resolution is exactly the unset one: the trunk measures the
+// branches cut from it, not the trunks. On the trunk that keeps its own fork point from main, so blockers raised on
+// its history (an integration-to-main PR) stay in scope; on main it keeps the HEAD~1 empty-range guard. Which branch
+// HEAD is on is read by its full ref, so tags that make git abbreviate it as heads/<name> or refs/heads/<name> cannot
+// hide it.
+func TestStandingOnATrunkResolvesAsUnset(t *testing.T) {
+	r, mainFork, _ := trunkRepo(t)
 	r.git("config", TrunkConfigKey, "sprint1/integration")
+	r.git("checkout", "-q", "sprint1/integration")
 	r.git("tag", "sprint1/integration")
 	r.git("tag", "heads/sprint1/integration")
 	if got, err := resolveBase(r.root, ""); err != nil || got != mainFork {
-		t.Fatalf("configured, on the trunk with look-alike tags: base = %s %v, want %s as unset", got, err, mainFork)
+		t.Fatalf("on the trunk with look-alike tags: base = %s %v, want its own fork from main %s", got, err, mainFork)
 	}
-	if got, ok, err := ForkPoint(r.root); err != nil || !ok || got != mainFork {
-		t.Fatalf("configured, on the trunk: ForkPoint = %s %v %v, want %s as unset", got, ok, err, mainFork)
-	}
+	assertAsUnset(t, r, "on the trunk with look-alike tags")
 	r.git("tag", "-d", "sprint1/integration", "heads/sprint1/integration")
 
 	// On main, whether main has moved past the trunk or the trunk has merged main: HEAD~1, no fork point.
@@ -118,20 +152,119 @@ func TestStandingOnATrunkResolvesAsUnset(t *testing.T) {
 		if got, err := resolveBase(r.root, ""); err != nil || got != parent {
 			t.Fatalf("case %d, on main: base = %s %v, want HEAD~1 %s", i, got, err, parent)
 		}
-		if _, ok, err := ForkPoint(r.root); err != nil || ok {
-			t.Fatalf("case %d, on main there is no fork point: ok=%v err=%v", i, ok, err)
-		}
+		assertAsUnset(t, r, fmt.Sprintf("case %d, on main", i))
 	}
+	// The same on master, a default branch ahead of the trunk.
+	r.git("branch", "-q", "-m", "main", "master")
+	r.write("m2.go", "package p\n")
+	r.commit("master moves on")
+	if got, err := resolveBase(r.root, ""); err != nil || got != strings.TrimSpace(r.git("rev-parse", "HEAD~1")) {
+		t.Fatalf("on master: base = %s %v, want HEAD~1", got, err)
+	}
+	assertAsUnset(t, r, "on master")
+}
 
-	// A branch cut from the trunk with no commits of its own owns an empty range — the truth, not the guard's case.
-	r.git("checkout", "-q", "-b", "fresh", trunkFork)
-	if got, err := resolveBase(r.root, ""); err != nil || got != trunkFork {
-		t.Fatalf("an undiverged branch from the trunk: base = %s %v, want %s", got, err, trunkFork)
+// The trunk's fork point is used only when HEAD was cut from the trunk and has commits of its own past it. Where the
+// trunk holds all of HEAD, or HEAD forked from main after the trunk did, resolution is the unset one — never an empty
+// range, never main's commits counted as the branch's own.
+func TestATrunkMeasuresOnlyBranchesCutFromIt(t *testing.T) {
+	r, mainFork, trunkFork := trunkRepo(t)
+	r.git("config", TrunkConfigKey, "sprint1/integration")
+	mainTip := strings.TrimSpace(r.git("rev-parse", "main"))
+
+	// A hotfix cut from main after the trunk left it forks from main.
+	r.git("checkout", "-q", "-b", "hotfix", "main")
+	r.write("h.go", "package p\n")
+	r.commit("hotfix")
+	if got, ok, err := ForkPoint(r.root); err != nil || !ok || got != mainTip {
+		t.Fatalf("hotfix from main: ForkPoint = %s %v %v, want main's tip %s", got, ok, err, mainTip)
 	}
-	// Detached at the trunk's tip is reachable from it: no fork point, and the label names the trunk.
+	assertAsUnset(t, r, "hotfix from main")
+
+	// A branch the trunk holds all of — the trunk was cut from it, or has merged it — is not measured from the trunk:
+	// that would be HEAD itself, an empty range over the branch's unreviewed commits.
+	r.git("checkout", "-q", "-b", "parent", "feat")
+	r.git("checkout", "-q", "-b", "child")
+	r.write("c.go", "package p\n")
+	r.commit("child")
+	r.git("config", TrunkConfigKey, "child")
+	r.git("checkout", "-q", "parent")
+	if got, err := resolveBase(r.root, ""); err != nil || got == strings.TrimSpace(r.git("rev-parse", "HEAD")) {
+		t.Fatalf("a branch the trunk contains must not get an empty range: base = %s %v", got, err)
+	}
+	assertAsUnset(t, r, "a branch the trunk contains")
+	r.git("config", TrunkConfigKey, "sprint1/integration")
+
+	// A branch cut from the trunk with no commits yet, or detached at the trunk's tip: as unset.
+	r.git("checkout", "-q", "-b", "fresh", trunkFork)
+	assertAsUnset(t, r, "an undiverged branch from the trunk")
 	r.git("checkout", "-q", "--detach", trunkFork)
+	assertAsUnset(t, r, "detached at the trunk's tip")
+
+	// A branch cut from the trunk after the trunk merged main still forks from the trunk: the two fork points are
+	// unrelated, and the trunk is the one it was cut from.
+	r.git("checkout", "-q", "sprint1/integration")
+	r.git("merge", "-q", "--no-edit", "main")
+	merged := strings.TrimSpace(r.git("rev-parse", "HEAD"))
+	r.git("checkout", "-q", "-b", "late")
+	r.write("l.go", "package p\n")
+	r.commit("late")
+	if got, ok, err := ForkPoint(r.root); err != nil || !ok || got != merged {
+		t.Fatalf("cut from a trunk that merged main: ForkPoint = %s %v %v, want %s (not %s)", got, ok, err, merged, mainFork)
+	}
+}
+
+// A rebase in progress on the trunk is still on the trunk: HEAD is detached, but the branch being rewritten is the
+// trunk, so resolution is the unset one.
+func TestARebaseOfTheTrunkResolvesAsUnset(t *testing.T) {
+	r, _, _ := trunkRepo(t)
+	r.git("config", TrunkConfigKey, "sprint1/integration")
+	r.git("checkout", "-q", "sprint1/integration")
+	cmd := exec.Command("git", "rebase", "-q", "--exec", "false", "main") // stops after the first commit
+	cmd.Dir = r.root
+	_ = cmd.Run()
+	if out := gitOut(r, "symbolic-ref", "-q", "HEAD"); out != "" {
+		t.Fatalf("the rebase must have stopped with HEAD detached, got %q", out)
+	}
+	assertAsUnset(t, r, "mid-rebase on the trunk")
+}
+
+// An unborn HEAD (an orphan branch before its first commit) has no fork point, configured or not.
+func TestAnUnbornHeadHasNoForkPointWithATrunk(t *testing.T) {
+	r, _, _ := trunkRepo(t)
+	r.git("config", TrunkConfigKey, "sprint1/integration")
+	r.git("checkout", "-q", "--orphan", "empty")
 	if _, ok, err := ForkPoint(r.root); err != nil || ok {
-		t.Fatalf("detached at the trunk's tip: ok=%v err=%v, want no fork point", ok, err)
+		t.Fatalf("unborn HEAD: ok=%v err=%v, want no fork point and no error", ok, err)
+	}
+}
+
+// The trunk must be named exactly. A spelling that differs only in case would resolve on a case-insensitive filesystem
+// and then never match the branch HEAD is on; it is ErrTrunk on every filesystem. HEAD spelled in another case (a
+// `git checkout Trunk` there) is still on the trunk.
+func TestTrunkNamesMustMatchExactly(t *testing.T) {
+	r, _, _ := trunkRepo(t)
+	r.git("config", TrunkConfigKey, "Sprint1/Integration")
+	if _, err := Trunk(r.root); !errors.Is(err, ErrTrunk) {
+		t.Fatalf("a mis-cased trunk: err = %v, want ErrTrunk", err)
+	}
+	r.git("config", TrunkConfigKey, "sprint1")
+	if _, err := Trunk(r.root); !errors.Is(err, ErrTrunk) {
+		t.Fatalf("a prefix of a branch is not a branch: err = %v, want ErrTrunk", err)
+	}
+	installFakeGit(t, func(_ string, args ...string) (string, error) {
+		switch args[0] {
+		case "config":
+			return "sprint1/integration", nil
+		case "for-each-ref":
+			return "refs/heads/sprint1/integration", nil
+		case "symbolic-ref":
+			return "refs/heads/Sprint1/Integration", nil
+		}
+		return "", nil
+	})
+	if got, err := trunkForHead("root", "deadbeef"); err != nil || got != "" {
+		t.Fatalf("HEAD on the trunk in another case: %q %v, want no trunk", got, err)
 	}
 }
 
@@ -168,88 +301,86 @@ func TestAMissingTrunkIsAnError(t *testing.T) {
 	}
 }
 
-// Reading the setting fails closed: a git config failure or a stall aborts resolution, and neither is read as "unset".
+// Every step of reading the setting and the trunk fails closed: a stall or a git failure aborts resolution, never
+// reads as "unset" and never falls through to main.
 func TestTrunkReadFailuresAbort(t *testing.T) {
-	t.Setenv(TrunkEnv, "")
+	stalled := fmt.Errorf("stalled: %w", ErrTimeout)
+	broken := &gitExitError{message: "fatal: broken", code: 128}
 	cases := []struct {
-		name    string
-		fail    func(args []string) (string, error)
+		name string
+		// fail returns the failure for one git call, or ok=false to let the default answer stand.
+		fail    func(args []string) (string, error, bool)
 		timeout bool
 	}{
-		{"config stalls", func(args []string) (string, error) {
-			if args[0] == "config" {
-				return "", fmt.Errorf("stalled: %w", ErrTimeout)
+		{"config stalls", failOn("config", stalled), true},
+		{"config is unreadable", failOn("config", broken), false},
+		{"for-each-ref stalls", failOn("for-each-ref", stalled), true},
+		{"for-each-ref fails", failOn("for-each-ref", broken), false},
+		{"symbolic-ref stalls", failOn("symbolic-ref", stalled), true},
+		{"symbolic-ref fails", failOn("symbolic-ref", broken), false},
+		{"rebase lookup stalls", func(args []string) (string, error, bool) {
+			switch {
+			case args[0] == "symbolic-ref":
+				return "", &gitExitError{code: 1}, true
+			case argsHave(args, "--git-path"):
+				return "", stalled, true
 			}
-			return "", nil
+			return "", nil, false
 		}, true},
-		{"config is unreadable", func(args []string) (string, error) {
-			if args[0] == "config" {
-				return "", &gitExitError{message: "fatal: bad config line 1", code: 128}
+		{"trunk merge-base fails", func(args []string) (string, error, bool) {
+			if args[0] == "merge-base" && argsHave(args, "refs/heads/sprint1/integration") {
+				return "", &gitExitError{message: "fatal: could not parse commit", code: 128}, true
 			}
-			return "", nil
+			return "", nil, false
 		}, false},
-		{"show-ref stalls", func(args []string) (string, error) {
-			switch args[0] {
-			case "config":
-				return "sprint1/integration", nil
-			case "show-ref":
-				return "", fmt.Errorf("stalled: %w", ErrTimeout)
-			}
-			return "", nil
-		}, true},
-		{"show-ref fails", func(args []string) (string, error) {
-			switch args[0] {
-			case "config":
-				return "sprint1/integration", nil
-			case "show-ref":
-				return "", &gitExitError{message: "fatal: broken", code: 128}
-			}
-			return "", nil
-		}, false},
+		{"main merge-base stalls", failOn("main", stalled), true},
+		{"ancestry check stalls", failOn("--is-ancestor", stalled), true},
 	}
-	symbolicRefFails := func(fail error) func(args []string) (string, error) {
-		return func(args []string) (string, error) {
-			switch args[0] {
-			case "config":
-				return "sprint1/integration", nil
-			case "symbolic-ref":
-				return "", fail
-			}
-			return "", nil
-		}
-	}
-	cases = append(cases,
-		struct {
-			name    string
-			fail    func(args []string) (string, error)
-			timeout bool
-		}{"symbolic-ref stalls", symbolicRefFails(fmt.Errorf("stalled: %w", ErrTimeout)), true},
-		struct {
-			name    string
-			fail    func(args []string) (string, error)
-			timeout bool
-		}{"symbolic-ref fails", symbolicRefFails(&gitExitError{message: "fatal: broken", code: 128}), false},
-	)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var calls []string
+			var mergeBases []string
 			installFakeGit(t, func(_ string, args ...string) (string, error) {
-				calls = append(calls, args[0])
-				if args[0] == "rev-parse" {
-					return "deadbeefdeadbeef", nil
+				if out, err, ok := tc.fail(args); ok {
+					return out, err
 				}
-				return tc.fail(args)
+				switch args[0] {
+				case "config":
+					return "sprint1/integration", nil
+				case "for-each-ref":
+					return "refs/heads/sprint1/integration", nil
+				case "symbolic-ref":
+					return "refs/heads/feat", nil
+				case "rev-parse":
+					return "deadbeefdeadbeef", nil
+				case "merge-base":
+					mergeBases = append(mergeBases, args[len(args)-1])
+					if args[len(args)-1] == "main" {
+						return "bbbb", nil
+					}
+					return "aaaa", nil
+				}
+				return "", nil
 			})
 			_, _, err := ForkPoint("root")
-			if err == nil || errors.Is(err, ErrTimeout) != tc.timeout {
-				t.Fatalf("err = %v, want a failure (timeout=%v)", err, tc.timeout)
+			if err == nil || errors.Is(err, ErrTimeout) != tc.timeout || errors.Is(err, ErrTrunk) {
+				t.Fatalf("err = %v, want a git failure (timeout=%v), not a verdict on the setting", err, tc.timeout)
 			}
-			for _, c := range calls {
-				if c == "merge-base" {
-					t.Fatalf("resolution must stop at the setting, not fall through to a merge-base: %v", calls)
+			for _, rev := range mergeBases {
+				if rev == "master" {
+					t.Fatalf("resolution must abort, not fall through to master: %v", mergeBases)
 				}
 			}
 		})
+	}
+}
+
+// failOn fails every git call that names token, as the subcommand or an argument.
+func failOn(token string, err error) func(args []string) (string, error, bool) {
+	return func(args []string) (string, error, bool) {
+		if args[0] == token || argsHave(args, token) {
+			return "", err, true
+		}
+		return "", nil, false
 	}
 }
 
@@ -281,6 +412,11 @@ func TestTrunkLabel(t *testing.T) {
 	if got := TrunkLabel(r.root); got != "sprint1/integration (metareview.trunk), main or master" {
 		t.Fatalf("set: %q", got)
 	}
+	r.git("checkout", "-q", "sprint1/integration")
+	if got := TrunkLabel(r.root); got != "main or master" {
+		t.Fatalf("on the trunk, the trunk is not looked for: %q", got)
+	}
+	r.git("checkout", "-q", "feat")
 	r.git("config", TrunkConfigKey, "gone")
 	if got := TrunkLabel(r.root); got != "gone (metareview.trunk), main or master" {
 		t.Fatalf("set to a missing branch, the label still names it: %q", got)
@@ -292,33 +428,5 @@ func TestTrunkLabel(t *testing.T) {
 	t.Setenv(TrunkEnv, "master")
 	if got := TrunkLabel(r.root); got != "master (METAREVIEW_TRUNK) or main" {
 		t.Fatalf("from the env: %q", got)
-	}
-}
-
-// The configured trunk's merge-base failing for any reason but git's "no common ancestor" (exit 1) — an unreadable
-// commit, a promisor object that cannot be fetched — aborts instead of falling through to main. A missing common
-// ancestor still falls through (TestConfiguredTrunkFallsThroughWithoutAMergeBase).
-func TestConfiguredTrunkMergeBaseFailureAborts(t *testing.T) {
-	t.Setenv(TrunkEnv, "")
-	var mergeBases []string
-	installFakeGit(t, func(_ string, args ...string) (string, error) {
-		switch args[0] {
-		case "config":
-			return "sprint1/integration", nil
-		case "symbolic-ref":
-			return "", &gitExitError{message: "", code: 1} // detached: on no trunk
-		case "merge-base":
-			mergeBases = append(mergeBases, args[len(args)-1])
-			return "", &gitExitError{message: "fatal: could not parse commit", code: 128}
-		case "rev-parse":
-			return "deadbeefdeadbeef", nil
-		}
-		return "", nil
-	})
-	if _, _, err := ForkPoint("root"); err == nil || !strings.Contains(err.Error(), "sprint1/integration") {
-		t.Fatalf("err = %v, want the trunk's merge-base failure", err)
-	}
-	if strings.Join(mergeBases, ",") != "refs/heads/sprint1/integration" {
-		t.Fatalf("resolution must stop at the trunk, not try main: %v", mergeBases)
 	}
 }

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -40,7 +42,9 @@ func configuredTrunk(root string) (name, source string, err error) {
 }
 
 // Trunk returns the configured trunk — TrunkEnv, else TrunkConfigKey — or "" when neither is set. A name that is set
-// must be an existing local branch: anything else is ErrTrunk, and a git failure while checking aborts.
+// must be an existing local branch, spelled exactly: anything else is ErrTrunk, and a git failure while checking
+// aborts. The check lists refs rather than resolving one: on a case-insensitive filesystem a loose ref resolves under
+// any spelling, and a trunk spelled other than its branch would then never be recognised as the branch HEAD is on.
 func Trunk(root string) (string, error) {
 	name, source, err := configuredTrunk(root)
 	if err != nil || name == "" {
@@ -49,24 +53,32 @@ func Trunk(root string) (string, error) {
 	if validateRef(name) != nil {
 		return "", fmt.Errorf("%s is %q, which is not a branch name: %w", source, name, ErrTrunk)
 	}
-	_, err = git(root, "show-ref", "--verify", "--quiet", "refs/heads/"+name)
-	var exit *gitExitError
-	if errors.As(err, &exit) && exit.code == 1 {
-		return "", fmt.Errorf("%s names %s, but there is no local branch refs/heads/%s; create or fetch it, or fix or unset the setting: %w",
-			source, name, name, ErrTrunk)
-	}
+	refs, err := git(root, "for-each-ref", "--format=%(refname)", "refs/heads/"+name)
 	if err != nil {
 		return "", fmt.Errorf("checking %s's branch %s: %w", source, name, err)
+	}
+	if !slices.Contains(strings.Split(refs, "\n"), "refs/heads/"+name) {
+		return "", fmt.Errorf("%s names %s, but there is no local branch refs/heads/%s; create or fetch it, or fix or unset the setting: %w",
+			source, name, name, ErrTrunk)
 	}
 	return name, nil
 }
 
-// TrunkLabel names the branches the fork point is looked for on, for error text: "main or master", with a configured
-// trunk named first. It reads the setting without checking the branch, and an unreadable setting reads as unset —
-// the error that matters has already come from resolution.
+// TrunkFor is the configured trunk HEAD may be measured from (trunkForHead), or "" when there is none — unset, or HEAD
+// on the trunk itself, main or master, or HEAD unborn.
+func TrunkFor(root string) (string, error) {
+	return trunkForHead(root, tryGit(root, "rev-parse", "HEAD"))
+}
+
+// TrunkLabel names the branches HEAD's fork point is looked for on, for error text: "main or master", with the
+// configured trunk named first when it applies to HEAD (TrunkFor). A trunk that cannot be used is still named — that
+// is the setting to fix.
 func TrunkLabel(root string) string {
 	name, source, err := configuredTrunk(root)
 	if err != nil || name == "" {
+		return "main or master"
+	}
+	if applies, err := TrunkFor(root); err == nil && applies == "" {
 		return "main or master"
 	}
 	if source != TrunkEnv {
@@ -81,36 +93,55 @@ func TrunkLabel(root string) string {
 	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
 }
 
-// trunkForHead is the configured trunk to measure HEAD from, or "" when there is none — or when HEAD stands on the
-// trunk itself, main or master. A trunk measures the branches cut from it, not the trunks: on the trunk, resolution
-// stays exactly what it is unconfigured (its own fork point from main, so blockers raised on its history stay in
-// scope), and on main or master it keeps their HEAD~1 empty-range guard. Which branch HEAD is on is read by its full
-// ref: a tag can make `rev-parse --abbrev-ref` spell a branch heads/<name> or refs/heads/<name>, and a misread
-// there is an empty range — a bypassed gate. Detached, HEAD is on no branch and the trunk applies.
-func trunkForHead(root string) (string, error) {
+// trunkForHead is the configured trunk to measure HEAD from, or "" when there is none: unset, HEAD unborn (head ""),
+// or HEAD on the trunk itself, main or master. A trunk measures the branches cut from it, not the trunks: there,
+// resolution stays exactly what it is unconfigured (the trunk keeps its own fork point from main; main keeps its
+// HEAD~1 guard). Which branch HEAD is on is read by its full ref — `rev-parse --abbrev-ref` can be made to print
+// heads/<name> or refs/heads/<name> by tags, and a misread there is an empty range — through an in-progress rebase
+// (HEAD is detached then, but the branch being rebased is still the one in hand), and without regard to case: on a
+// case-insensitive filesystem `git checkout Trunk` stands on trunk, and a false match only means "as unset".
+func trunkForHead(root, head string) (string, error) {
 	trunk, err := Trunk(root)
-	if err != nil || trunk == "" {
+	if err != nil || trunk == "" || head == "" {
 		return "", err
 	}
 	current, err := git(root, "symbolic-ref", "-q", "HEAD")
 	var exit *gitExitError
-	if errors.As(err, &exit) && exit.code == 1 { // detached
-		return trunk, nil
+	if errors.As(err, &exit) && exit.code == 1 { // detached — or mid-rebase
+		current, err = rebasingBranch(root)
 	}
 	if err != nil {
 		return "", fmt.Errorf("reading the branch HEAD is on, to measure it from the trunk %s: %w", trunk, err)
 	}
 	for _, branch := range []string{trunk, "main", "master"} {
-		if current == "refs/heads/"+branch {
+		if strings.EqualFold(current, "refs/heads/"+branch) {
 			return "", nil
 		}
 	}
 	return trunk, nil
 }
 
+// rebasingBranch is the full ref of the branch an in-progress rebase is rewriting, or "" when none is (a plain
+// detached HEAD).
+func rebasingBranch(root string) (string, error) {
+	out, err := git(root, "rev-parse", "--git-path", "rebase-merge/head-name", "--git-path", "rebase-apply/head-name")
+	if err != nil {
+		return "", err
+	}
+	for _, p := range strings.Split(out, "\n") {
+		if p = strings.TrimSpace(p); !filepath.IsAbs(p) { // relative to the worktree; "" reads the root, a directory
+			p = filepath.Join(root, p)
+		}
+		if b, err := os.ReadFile(p); err == nil { // #nosec G304 -- a path git itself names inside its own directory
+			return strings.TrimSpace(string(b)), nil
+		}
+	}
+	return "", nil
+}
+
 // trunkForkPoint is merge-base(HEAD, refs/heads/<trunk>) — by its full ref, so a tag or remote-tracking ref sharing the
-// trunk's name never stands in for it — and false when they share no history (git's exit 1), in which case the
-// trunk does not apply and main and master are tried. Any other failure (a stall, an unreadable commit) aborts.
+// trunk's name never stands in for it — and false when they share no history (git's exit 1). Any other failure (a
+// stall, an unreadable commit) aborts.
 func trunkForkPoint(root, trunk string) (string, bool, error) {
 	base, err := git(root, "merge-base", "HEAD", "refs/heads/"+trunk)
 	var exit *gitExitError

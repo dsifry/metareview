@@ -132,8 +132,8 @@ Usage:
   --base last-reviewed (task-done, epic-ready, pr-ready, record-lenses) reviews only what is new since the
   last passing review of that scope: the head printed by 'review checkpoint'.
   With no --base, and for last-reviewed's fork point, the branch is measured from the trunk it forks from:
-  git config metareview.trunk <branch> (or METAREVIEW_TRUNK) names it, tried before main and master; a
-  trunk that is not a local branch is an error.
+  git config metareview.trunk <branch> (or METAREVIEW_TRUNK) names it for branches cut from it, else main or
+  master as before; a trunk that is not a local branch is an error.
 
 Commands:
   setup --check              Detect repository mode and prerequisites without writing files
@@ -1018,8 +1018,8 @@ func resolveBaseToken(scope, base string) string {
 	exitOnErr(err)
 	if !ok {
 		hint := "e.g. --base main; if the branch forks from another trunk, name it with `git config metareview.trunk <branch>`"
-		if trunk, _ := gitcontext.Trunk(root); trunk != "" { // ForkPoint has already checked it
-			hint = "e.g. --base " + trunk + ", or main or master if HEAD shares no history with it"
+		if trunk, _ := gitcontext.Trunk(root); trunk != "" { // a trunk is configured: name the commit itself
+			hint = "e.g. --base " + forkPoint + ", the fork point"
 		}
 		_, _ = fmt.Fprintf(stderr, "--base %s: no passing %s review on an ancestor of HEAD covers the branch back to its fork point (a later NEEDS_REVISION, a narrow --base, or a marker with no recorded base does not); review from the fork point first (%s)\n", reviewstate.LastReviewedBase, scope, hint)
 		exit(2)
