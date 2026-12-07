@@ -153,8 +153,10 @@ func GrantOverrideDetail(root, findingID string, grant OverrideGrant) (GrantDeta
 			record.OverrideRequestedBy, record.OverrideRequestedAt, record.OverrideRequestReason = "", "", ""
 		}
 		if strings.EqualFold(by, record.OverrideRequestedBy) {
-			// No re-file recipe here, even for a closed row that kept its lift request: the refused actor may be the agent
-			// itself, and --by cannot tell. The wrong-name recovery lives in `override --help` and USAGE.md.
+			// No "re-file, then you can grant it" recipe here, even for a closed row that kept its lift request: the refused
+			// actor may be the agent itself, and --by cannot tell. The wrong-name recovery lives in `override --help` and
+			// USAGE.md. (A pending row's way out, from pendingWayOut, may still say a lift can be re-filed under the right
+			// name: a statement of what the row allows, never an invitation to grant.)
 			next := "Next: " + grantByAnother(*record)
 			if record.Status == StatusOverridePending {
 				next = "A pending request cannot be re-filed under any name. Next: " + pendingWayOut(*record)

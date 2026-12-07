@@ -1058,7 +1058,7 @@ func TestTheRequesterRefusalOnASupersededFreshnessRequestIsNotPending(t *testing
 }
 
 // The requester's refused grant on a PENDING request that carries --escalation says it cannot be re-filed, and never
-// offers the re-file hint a closed row gets.
+// tells the refused actor (who may be the agent) that it can grant after a re-file.
 func TestTheRequesterRefusalOnAPendingEscalationRequestOffersNoRefile(t *testing.T) {
 	root := t.TempDir()
 	seedRecord(t, root, openBlocker("mrvf-1"))
@@ -1069,5 +1069,5 @@ func TestTheRequesterRefusalOnAPendingEscalationRequestOffersNoRefile(t *testing
 	if err == nil {
 		t.Fatal("the requester cannot grant")
 	}
-	checkMessage(t, err, []string{"cannot be re-filed under any name"}, []string{"re-file the lift"})
+	checkMessage(t, err, []string{"cannot be re-filed under any name"}, []string{"you can then grant", "re-file the lift"})
 }
