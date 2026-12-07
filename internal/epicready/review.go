@@ -343,9 +343,11 @@ func reviewerContext(epic epicsource.Source, children []tasksource.Source, git g
 		Children: reviewerChildren(children),
 		Git: reviewers.EpicGitContext{
 			ChangedFiles: git.ChangedFiles,
-			Diff:         strings.Join([]string{git.Diff, git.StagedDiff, git.WorkingTreeDiff, git.UntrackedExcerpts}, "\n"),
-			RiskLevel:    profile.RiskLevel,
-			RiskReasons:  profile.RiskReasons,
+			// The deterministic checks scan the whole committed branch diff, not the copy cut at the review context
+			// limit: once shard results cover an oversized integration diff, they run on exactly those diffs.
+			Diff:        strings.Join([]string{firstNonEmpty(git.BranchDiffFull, git.Diff), git.StagedDiff, git.WorkingTreeDiff, git.UntrackedExcerpts}, "\n"),
+			RiskLevel:   profile.RiskLevel,
+			RiskReasons: profile.RiskReasons,
 		},
 		ReviewLogs:   reviewerLogs(logs),
 		Knowledge:    reviewers.EpicKnowledgeContext{ServiceInventory: knowledgeContext.ServiceInventory},

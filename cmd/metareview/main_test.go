@@ -959,8 +959,8 @@ func TestReviewShardResultFlags(t *testing.T) {
 		t.Errorf("epic-ready did not ingest the explicit result files (%v):\n%s", err, body)
 	}
 	// A plan has one cross-shard result, for epic-ready too.
-	if code, _, _ := runCLI(t, root, nil, "review", "epic-ready", "docs/tasks/t.md", "--cross-shard-result", cross, "--cross-shard-result", cross); code != 2 {
-		t.Errorf("a repeated --cross-shard-result on epic-ready exited %d, want 2", code)
+	if code, _, errOut := runCLI(t, root, nil, "review", "epic-ready", "docs/tasks/t.md", "--cross-shard-result", cross, "--cross-shard-result", cross); code != 2 || !strings.Contains(errOut, "Repeated --cross-shard-result") {
+		t.Errorf("a repeated --cross-shard-result on epic-ready exited %d (%q), want 2 naming the repeat", code, errOut)
 	}
 }
 

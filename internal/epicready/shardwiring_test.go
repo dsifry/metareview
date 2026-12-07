@@ -275,3 +275,41 @@ func TestEpicReadyRollbackFailureIsJoined(t *testing.T) {
 		t.Fatalf("err = %v, want both the write and the rollback failure", err)
 	}
 }
+
+// Shard coverage lets the rest of the epic gate run on an integration diff over the context limit, so its
+// deterministic intent-drift check must scan the whole branch diff, not the copy cut at the context limit: an
+// eval past the cut must still block an epic whose intent forbids executing input.
+func TestEpicReadyIntentDriftScansPastTheContextCut(t *testing.T) {
+	t.Setenv("METAREVIEW_ALLOW_MECHANICAL_PASS", "1")
+	root := shardedEpicRepo(t)
+	env := append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+	for _, step := range []func() error{
+		func() error {
+			return os.WriteFile(filepath.Join(root, ".beads", "issues.jsonl"),
+				[]byte(`{"id":"epic-1","title":"Epic One","body":"Parse expressions without executing input."}`+"\n"), 0o644)
+		},
+		// Sorted after every src/fileNN.txt, so it sits past the 120 KB cut of the visible diff.
+		func() error {
+			return os.WriteFile(filepath.Join(root, "src", "zz.go"), []byte("package src\n\nvar run = ev"+"al(input)\n"), 0o644)
+		},
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"add", "-A"}, {"commit", "-qm", "late change"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir, cmd.Env = root, env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	result, err := Create(root, "epic-1", Options{Base: "main", ShardWriter: &fakeWriter{satisfy: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := readRel(t, root, result.ReviewRel)
+	if !result.Blocking || !strings.Contains(review, "Epic intent drift") {
+		t.Fatalf("an eval past the context cut must still block on intent drift:\n%s", review)
+	}
+}
