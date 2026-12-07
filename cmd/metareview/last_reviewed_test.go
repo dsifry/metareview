@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/dsifry/metareview/internal/gitcontext"
 )
 
 func gitIn(t *testing.T, dir string, args ...string) string {
@@ -262,7 +264,7 @@ func TestInstallHooksConflictNamesTheStopGateOptIn(t *testing.T) {
 // commit, then `--base last-reviewed`: with metareview.trunk set the checkpoint is the reviewed head, where before
 // the fork point was measured from main — older than the review's base — and the command exited 2.
 func TestLastReviewedFromAConfiguredTrunk(t *testing.T) {
-	t.Setenv("METAREVIEW_TRUNK", "")
+	t.Setenv(gitcontext.TrunkEnv, "")
 	root := gitRepo(t) // on feature, one commit ahead of main
 	gitIn(t, root, "checkout", "-q", "-b", "sprint1/integration", "main")
 	commitIn(t, root, "s1.txt")

@@ -101,9 +101,12 @@ func TrunkLabel(root string) string {
 // heads/<name> or refs/heads/<name> by tags, and a misread there is an empty range — through an in-progress rebase
 // (HEAD is detached then, but the branch being rebased is still the one in hand), and without regard to case: on a
 // case-insensitive filesystem `git checkout Trunk` stands on trunk, and a false match only means "as unset".
+//
+// The setting is checked (Trunk) only where it would apply: a stale trunk — its branch deleted at the end of a sprint
+// — is an error on the branches it would measure, not on main, master or an unborn HEAD, which it never affects.
 func trunkForHead(root, head string) (string, error) {
-	trunk, err := Trunk(root)
-	if err != nil || trunk == "" || head == "" {
+	name, _, err := configuredTrunk(root)
+	if err != nil || name == "" || head == "" {
 		return "", err
 	}
 	current, err := git(root, "symbolic-ref", "-q", "HEAD")
@@ -112,18 +115,18 @@ func trunkForHead(root, head string) (string, error) {
 		current, err = rebasingBranch(root)
 	}
 	if err != nil {
-		return "", fmt.Errorf("reading the branch HEAD is on, to measure it from the trunk %s: %w", trunk, err)
+		return "", fmt.Errorf("reading the branch HEAD is on, to measure it from the trunk %s: %w", name, err)
 	}
-	for _, branch := range []string{trunk, "main", "master"} {
+	for _, branch := range []string{name, "main", "master"} {
 		if strings.EqualFold(current, "refs/heads/"+branch) {
 			return "", nil
 		}
 	}
-	return trunk, nil
+	return Trunk(root)
 }
 
-// rebasingBranch is the full ref of the branch an in-progress rebase is rewriting, or "" when none is (a plain
-// detached HEAD).
+// rebasingBranch is the full ref of the branch an in-progress rebase is rewriting, or "" when none is: a plain
+// detached HEAD, or a rebase begun detached (git writes "detached HEAD" to head-name then).
 func rebasingBranch(root string) (string, error) {
 	out, err := git(root, "rev-parse", "--git-path", "rebase-merge/head-name", "--git-path", "rebase-apply/head-name")
 	if err != nil {
@@ -134,7 +137,10 @@ func rebasingBranch(root string) (string, error) {
 			p = filepath.Join(root, p)
 		}
 		if b, err := os.ReadFile(p); err == nil { // #nosec G304 -- a path git itself names inside its own directory
-			return strings.TrimSpace(string(b)), nil
+			if ref := strings.TrimSpace(string(b)); strings.HasPrefix(ref, "refs/heads/") {
+				return ref, nil
+			}
+			return "", nil
 		}
 	}
 	return "", nil

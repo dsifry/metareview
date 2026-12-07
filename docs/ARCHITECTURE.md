@@ -357,13 +357,15 @@ Enforces review-before-push **in git**, not in a command-string parser (which is
   trunk's fork point T = `merge-base(HEAD, refs/heads/<trunk>)` (the full ref, so a same-named tag never stands in),
   and uses T only when it says more: T is not HEAD (a trunk that holds all of HEAD — a branch the trunk was cut from
   or has merged, or one with no commits past it — would be an empty range), and T is not an ancestor of the fork
-  point from main (a hotfix cut from main after the trunk left it forked from main). It never applies when HEAD is
+  point from main (a hotfix cut from main after the trunk left it forked from main); main's fork point wins only
+  when it is not HEAD itself (a tag named `main` can make the bare `main` merge-base say HEAD). It never applies when HEAD is
   on the trunk itself, `main` or `master` — read by `symbolic-ref`, through an in-progress rebase's `head-name`, and
   without regard to case — nor on an unborn HEAD, so the trunk keeps its own fork point from main and main keeps
   its HEAD~1 guard. Every other case is exactly the unconfigured resolution, and HEAD sharing no history with the
   trunk (merge-base exit 1) is one of them, except in a shallow clone, where that is an error. So is a branch just
   cut from the trunk with no commits yet: indistinguishable from one the trunk holds all of, it is measured from main
-  (wider) until its first commit. It fails closed: a value that is not a local branch is `ErrTrunk`
+  (wider) until its first commit. It fails closed: a value that is not a local branch is `ErrTrunk` wherever the trunk would apply (on main, master,
+  the trunk or an unborn HEAD it is not consulted, so a trunk deleted at the end of a sprint does not break main)
   (`--base last-reviewed` exits 2 on it), and any other git failure or stall on the way aborts, never falling back
   to main. Git config, not a flag, so the git hooks, the Stop gate and `status` resolve the same fork point as the
   gate; the env var reaches a hook only if the process running it inherits it. An explicit `--base` does not

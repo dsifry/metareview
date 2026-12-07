@@ -338,7 +338,8 @@ var errNoDefaultBase = errors.New("invalid git base: unable to resolve default b
 // an error, never a fallback to main.
 //
 // The trunk's fork point T is used only when it says more than main does: T is not HEAD, and T is not an ancestor of
-// the fork point from main (a hotfix cut from main after the trunk left it forked from main, not from the trunk).
+// the fork point from main U (a hotfix cut from main after the trunk left it forked from main, not from the trunk).
+// U == HEAD never wins over T: a branch just cut from main is then measured from T, wider, until its first commit.
 // T == HEAD means the trunk holds all of HEAD: a branch the trunk was cut from or has merged, whose own commits an
 // empty range would let through unreviewed — or a branch just cut from the trunk with no commits yet, for which the
 // empty range would be the truth. The two cannot be told apart, so both resolve as unconfigured: wider for the fresh
@@ -382,7 +383,9 @@ func defaultBase(root string) (base string, forked bool, err error) {
 	if err != nil && !errors.Is(err, errNoDefaultBase) {
 		return "", false, err
 	}
-	if forked && base != trunkBase {
+	// main's answer wins only when it is a real fork point past T: never HEAD itself, which the bare `main` it is
+	// measured from can be made to say by a tag of that name — an empty range the trunk path is hardened against.
+	if forked && base != trunkBase && base != head {
 		fromMain, err := IsAncestor(root, trunkBase, base)
 		if err != nil {
 			return "", false, err

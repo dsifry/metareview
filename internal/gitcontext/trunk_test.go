@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -81,6 +82,10 @@ func TestTrunkEnvironmentOverridesConfig(t *testing.T) {
 	t.Setenv(TrunkEnv, "")
 	if got, err := Trunk(r.root); err != nil || got != "main" {
 		t.Fatalf("an empty env is no override: Trunk = %q %v", got, err)
+	}
+	r.git("config", "--unset", TrunkConfigKey)
+	if got, err := Trunk(r.root); err != nil || got != "" {
+		t.Fatalf("nothing set: Trunk = %q %v, want none", got, err)
 	}
 }
 
@@ -202,6 +207,14 @@ func TestATrunkMeasuresOnlyBranchesCutFromIt(t *testing.T) {
 	r.git("checkout", "-q", "--detach", trunkFork)
 	assertAsUnset(t, r, "detached at the trunk's tip")
 
+	// A tag named main at HEAD makes the bare `main` merge-base say HEAD; that never wins over the trunk's fork point.
+	r.git("checkout", "-q", "feat")
+	r.git("tag", "main", "HEAD")
+	if got, ok, err := ForkPoint(r.root); err != nil || !ok || got != trunkFork {
+		t.Fatalf("with a tag main at HEAD: ForkPoint = %s %v %v, want the trunk's fork %s", got, ok, err, trunkFork)
+	}
+	r.git("tag", "-d", "main")
+
 	// A branch cut from the trunk after the trunk merged main still forks from the trunk: main's fork point (its tip)
 	// is an ancestor of the trunk's, not the other way round, so the trunk's is the nearer one.
 	r.git("checkout", "-q", "sprint1/integration")
@@ -293,9 +306,14 @@ func TestAMissingTrunkIsAnError(t *testing.T) {
 	}
 	// A remote-tracking ref or a tag of that name is not a local branch.
 	r.git("tag", "sprint2/integration")
+	r.git("update-ref", "refs/remotes/sprint2/integration", "HEAD")
 	if _, _, err := ForkPoint(r.root); !errors.Is(err, ErrTrunk) {
-		t.Fatalf("a tag is not the trunk: err = %v", err)
+		t.Fatalf("a tag or remote-tracking ref is not the trunk: err = %v", err)
 	}
+	// On main a stale trunk is never consulted — it could not affect main's range — so main resolves as unset.
+	r.git("checkout", "-q", "main")
+	assertAsUnset(t, r, "on main with a missing trunk")
+	r.git("checkout", "-q", "feat")
 	t.Setenv(TrunkEnv, "nope")
 	if _, err := Trunk(r.root); !errors.Is(err, ErrTrunk) || !strings.Contains(err.Error(), TrunkEnv) {
 		t.Fatalf("the env's trunk is checked too, and the error names the env: %v", err)
@@ -469,5 +487,62 @@ func TestAShallowCloneWithoutTheTrunksForkPointIsAnError(t *testing.T) {
 	})
 	if _, _, err := ForkPoint("root"); !errors.Is(err, ErrTimeout) {
 		t.Fatalf("a stalled shallow check aborts: err = %v", err)
+	}
+}
+
+// The other two ways a rebase of the trunk is in progress: the apply backend (rebase-apply/head-name) and a linked
+// worktree, where `rev-parse --git-path` answers with an absolute path. Either read as detached would let the trunk
+// apply to its own rewrite and narrow the range to its last commit.
+func TestOtherRebasesOfTheTrunkResolveAsUnset(t *testing.T) {
+	r, mainFork, trunkFork := trunkRepo(t)
+	r.git("config", TrunkConfigKey, "sprint1/integration")
+
+	// The apply backend stops on a conflict: rebase the trunk's last commit onto a sibling that edits the same file.
+	r.git("checkout", "-q", "-b", "clash", trunkFork+"~1")
+	r.write("s2.go", "package q\n")
+	r.commit("clash")
+	r.git("checkout", "-q", "sprint1/integration")
+	cmd := exec.Command("git", "rebase", "-q", "--apply", "clash")
+	cmd.Dir = r.root
+	_ = cmd.Run()
+	if _, err := os.Stat(filepath.Join(r.root, ".git", "rebase-apply", "head-name")); err != nil {
+		t.Fatalf("the apply-backend rebase must have stopped: %v", err)
+	}
+	if got, err := resolveBase(r.root, ""); err != nil || got != mainFork {
+		t.Fatalf("mid apply-backend rebase of the trunk: base = %s %v, want %s", got, err, mainFork)
+	}
+	assertAsUnset(t, r, "mid apply-backend rebase of the trunk")
+	r.git("rebase", "--abort")
+	r.git("checkout", "-q", "feat")
+
+	// A linked worktree rebasing the trunk in place.
+	wt := &repo{t: t, root: filepath.Join(t.TempDir(), "wt")}
+	r.git("worktree", "add", "-q", wt.root, "sprint1/integration")
+	cmd = exec.Command("git", "rebase", "-q", "--no-ff", "--exec", "false", "HEAD~1")
+	cmd.Env = append(os.Environ(), "GIT_COMMITTER_DATE=2030-01-01T00:00:00")
+	cmd.Dir = wt.root
+	_ = cmd.Run()
+	if out := gitOut(wt, "rev-parse", "--git-path", "rebase-merge/head-name"); !filepath.IsAbs(strings.TrimSpace(out)) {
+		t.Fatalf("a linked worktree's --git-path must be absolute for this case, got %q", out)
+	}
+	if got, err := resolveBase(wt.root, ""); err != nil || got != mainFork {
+		t.Fatalf("mid rebase of the trunk in a linked worktree: base = %s %v, want %s", got, err, mainFork)
+	}
+}
+
+// A rebase begun on a detached HEAD writes "detached HEAD" to head-name: that is no branch, so the trunk applies.
+func TestARebaseBegunDetachedIsOnNoBranch(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "rebase-merge"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rebase-merge", "head-name"), []byte("detached HEAD\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	installFakeGit(t, func(_ string, args ...string) (string, error) {
+		return filepath.Join(dir, "rebase-merge", "head-name"), nil
+	})
+	if got, err := rebasingBranch("root"); err != nil || got != "" {
+		t.Fatalf("rebasingBranch = %q %v, want no branch", got, err)
 	}
 }

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/dsifry/metareview/internal/gitcontext"
 )
 
 // #175: the run record and the committed context pack name the --base as typed beside the SHA it resolved to.
@@ -63,13 +65,28 @@ func TestPRReadyIncrementalFailsWithoutAWholeBranchScope(t *testing.T) {
 // An incremental review measures the whole-branch blocker scope from the configured trunk, so a trunk that does not
 // exist fails it — naming the setting — rather than scoping blockers from main.
 func TestPRReadyIncrementalNeedsAUsableTrunk(t *testing.T) {
-	t.Setenv("METAREVIEW_TRUNK", "")
+	t.Setenv(gitcontext.TrunkEnv, "")
 	root := smallPRReadyRepo(t)
-	if out, err := exec.Command("git", "-C", root, "config", "metareview.trunk", "gone").CombinedOutput(); err != nil {
+	if out, err := exec.Command("git", "-C", root, "config", gitcontext.TrunkConfigKey, "gone").CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
 	}
 	_, err := Create(root, Options{Base: "HEAD", Incremental: true})
 	if err == nil || !strings.Contains(err.Error(), "no local branch refs/heads/gone") {
 		t.Fatalf("err = %v, want the missing trunk named", err)
+	}
+}
+
+// With no fork point, the incremental refusal names the configured trunk it looked for: here a branch with no commits
+// past the trunk, in a repository with no main.
+func TestPRReadyIncrementalNoForkPointNamesTheTrunk(t *testing.T) {
+	root := smallPRReadyRepo(t) // on feature, one commit past main
+	for _, args := range [][]string{{"branch", "sprint"}, {"config", gitcontext.TrunkConfigKey, "sprint"}, {"branch", "-D", "main"}} {
+		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v %s", args, err, out)
+		}
+	}
+	_, err := Create(root, Options{Base: "HEAD", Incremental: true})
+	if err == nil || !strings.Contains(err.Error(), "no local sprint (metareview.trunk), main or master") {
+		t.Fatalf("err = %v, want the configured trunk named", err)
 	}
 }
