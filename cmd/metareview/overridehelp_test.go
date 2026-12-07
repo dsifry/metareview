@@ -34,6 +34,8 @@ func TestOverrideHelpExplainsRequesterAndGranter(t *testing.T) {
 			"the refusal names",
 			`--by "<agent name>" --escalation <run-id>`,
 			"the agent then files, for a human to grant",
+			"or a grant with no request at all",
+			"For an ordinary finding",
 			"only the escalated run's ID lifts",
 			"never with a defaulted --by",
 			"self-served",

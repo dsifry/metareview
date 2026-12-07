@@ -744,9 +744,9 @@ func TestAStalePendingClosureIsNotAcknowledgedAsIs(t *testing.T) {
 }
 
 // The requester's own grant is refused, and the refusal says what to do next: who may grant (someone other than the
-// requester, under their own name, never the agent driving the run), why (§9.7 self-served), and the command that does
-// it — so an agent that filed the request under a human's name, or a human who tries to grant their own request, is
-// not left at a dead end.
+// requester, under their own name, never the agent driving the run) and why (§9.7 self-served). It deliberately
+// carries no ready-to-paste grant command — the agent driving the run reads it too — so an agent that filed the
+// request under a human's name, or a human who tries to grant their own request, is pointed on without a dead end.
 func TestTheRequesterRefusalSaysWhoMayGrant(t *testing.T) {
 	root := t.TempDir()
 	seedRecord(t, root, openBlocker("mrvf-1"))
@@ -859,12 +859,17 @@ func TestAPendingRefusalNamesEachRowKindsOwnWayOut(t *testing.T) {
 	// escalation is flattened and carries the run-ID caveat.
 	fixed := openBlocker("mrvf-4")
 	fixed.Status, fixed.FixedInRunID, fixed.OverrideEscalation = "fixed", "mrv-run-2", "mrv-run-1\nescalated"
-	fixed.Fingerprint = ImportedFingerprintPrefix + "mrvf-4"
 	checkMessage(t, pendingRefusal(t, fixed, nil),
 		[]string{"someone other than Pat Human", "already fixed", "lift the hard stop named by mrv-run-1 escalated",
 			"only if that text is the run's ID", "only a grant does that",
 			"A fresh gate run at a commit later than the one that fixed it closes this request"},
 		[]string{"--previous-run", "supersedes", "--mutation-report", "\n", "every blocker its log lists"})
+	// An imported fixed row (#188) is never closed by the reset: only a --previous-run chain naming its run.
+	importedFixed := fixed
+	importedFixed.ID, importedFixed.RunID, importedFixed.Fingerprint = "mrvf-9", "mrv-run-9", ImportedFingerprintPrefix+"mrvf-9"
+	checkMessage(t, pendingRefusal(t, importedFixed, nil),
+		[]string{"already fixed", "only a grant does that", "Only a --previous-run chain naming mrv-run-9"},
+		[]string{"A fresh gate run at a commit later"})
 
 	// --escalation is free text: a request carrying one keeps its row kind's own way out (a superseded freshness row,
 	// #147, is superseded again by fresh evidence; an open finding is fixed), and the message adds when a hard stop
@@ -885,10 +890,10 @@ func TestAPendingRefusalNamesEachRowKindsOwnWayOut(t *testing.T) {
 	// which needs that run in this clone and refuses an escalated one; a fresh run never closes it. A carried
 	// --escalation keeps the imported way out (the case order matters).
 	imported := openBlocker("mrvf-6")
-	imported.Fingerprint = ImportedFingerprintPrefix + "mrvf-6"
+	imported.Fingerprint, imported.RunID = ImportedFingerprintPrefix+"mrvf-6", "mrv-run-6"
 	imported.OverrideEscalation = "mrv-run-1"
 	checkMessage(t, pendingRefusal(t, imported, nil),
-		[]string{"someone other than Pat Human", "--previous-run naming mrv-run-1", "only where this clone holds that run and it did not escalate",
+		[]string{"someone other than Pat Human", "--previous-run naming mrv-run-6", "only where this clone holds that run and it did not escalate",
 			"a fresh run never closes", "every blocker its log lists"},
 		[]string{"a new commit (a new head)"})
 

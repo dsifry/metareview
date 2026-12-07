@@ -1444,9 +1444,11 @@ Pitfalls:
   - A pending request cannot be re-filed, under any name. Its ways out are a grant by someone other than its
     requester, or the row closing on its own; the refusal names how for the row in hand.
   - An ESCALATED run keeps blocking until every blocker its log lists carries a granted override requested with
-    --escalation <run-id>. Granting a request without it lifts nothing, and leaves that row unable to take one.
-  - Filed under the wrong name? Fix the finding so its row closes: re-run its gate with --previous-run <run-id>,
-    or, if that run escalated, commit and run the gate fresh at a new commit (a new head). If that run escalated,
+    --escalation <run-id>. Granting a request without it, or a grant with no request at all, lifts nothing,
+    and leaves that row unable to take one.
+  - Filed under the wrong name? Fix the finding so its row closes. For an ordinary finding: re-run its gate with
+    --previous-run <run-id>, or, if that run escalated, commit and run the gate fresh at
+    a new commit (a new head). The refusal names the way for other rows. If that run escalated,
     the agent then files, for a human to grant (a fixed finding takes it afresh):
     metareview override request <id> --by "<agent name>" --escalation <run-id> --reason "<why>"
   - A grant with no request is accepted, but it is recorded as self-served (§9.7). The agent driving the run

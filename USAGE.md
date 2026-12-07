@@ -282,7 +282,7 @@ Pitfalls:
   | Row | Its own way out (besides a grant) |
   |---|---|
   | A finding | Fix it and re-run its gate with `--previous-run <run-id>`; a run that no longer raises it closes it as fixed. If that run ESCALATED, `--previous-run` is refused: commit the fix and run the gate fresh at a new commit (a new head), which closes it as fixed. |
-  | A fixed finding re-requested to lift its run's hard stop | Only a grant lifts the stop. (A fresh gate run at a commit later than the one that fixed it closes the request as fixed again, so the agent can re-file it under its own name.) |
+  | A fixed finding re-requested to lift its run's hard stop | Only a grant lifts the stop. (A fresh gate run at a commit later than the one that fixed it closes the request as fixed again, so the agent can re-file it under its own name; for an imported row, only a `--previous-run` chain naming its run does.) |
   | A row imported from a committed review log | A `--previous-run` chain naming the run that raised it, where this clone holds that run and it did not escalate. A fresh run never closes it. |
   | A mutation-freshness row | A gate run with fresh `--mutation-report` evidence that no longer raises it supersedes it. |
   | pr-ready's "Unresolved review blockers" summary | A pr-ready run that no longer raises it supersedes it. |
@@ -291,8 +291,8 @@ Pitfalls:
 - **An ESCALATED run keeps blocking after its rows close**, until every blocker its review log lists carries a granted
   override whose request names that run: `--escalation <run-id>`. `--escalation` is recorded as free text, but only the
   run's ID lifts its hard stop. A fixed finding or a superseded mutation-freshness row takes that request afresh; a
-  superseded summary row takes none. Granting a request that lacks `--escalation` lifts nothing, and leaves that row
-  overridden, unable to take one. So after an escalation, grant only requests that name the run.
+  superseded summary row takes none. Granting a request that lacks `--escalation`, or granting with no request at all,
+  lifts nothing, and leaves that row overridden, unable to take one. So after an escalation, grant only requests that name the run.
 - **A request filed under the wrong name** (say, an agent's request in the human's name) can't be re-filed while it
   is pending, and the person it names can't grant it. Either someone else grants it, or the finding is fixed so its row
   closes, as above. After an escalation, the agent then files the lift for each blocker under its own name, and the
