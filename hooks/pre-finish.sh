@@ -337,7 +337,7 @@ if items:
         print("  - %s [%s]" % (i.get("target", "?"), i.get("verdict", "?")), file=sys.stderr)
     if len(items) > 10:
         print("  … and %d more" % (len(items) - 10), file=sys.stderr)
-print("metareview: clear them, or record one with `metareview override request <id> --by \"<agent name>\" --reason \"<why>\"` (a human grants it; never run override grant yourself; metareview override --help).", file=sys.stderr)
+print("metareview: clear them, or record one with `metareview override request <id> --by \"<agent name>\" --reason \"<why>\"`, adding `--escalation <run-id>` for an ESCALATED run (a human grants it; never run override grant yourself; metareview override --help).", file=sys.stderr)
 ' || true
   exit 0
 fi

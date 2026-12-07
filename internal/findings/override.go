@@ -80,8 +80,8 @@ func RequestOverride(root, findingID string, request OverrideRequest) error {
 		reclose := staleClosure(*record, request.Subject)
 		if record.Status == StatusOverridePending && !reclose {
 			return fmt.Errorf("finding %s is %s, not open: %s requested its override at %s, and a pending request "+
-				"cannot be re-filed under any name. Next: %s", findingID, record.Status, record.OverrideRequestedBy,
-				record.OverrideRequestedAt, pendingWayOut(*record))
+				"cannot be re-filed under any name. Next: %s", findingID, record.Status, singleLine(record.OverrideRequestedBy),
+				singleLine(record.OverrideRequestedAt), pendingWayOut(*record))
 		}
 		if record.Status != "open" && !fixedWithEscalation && !reclose {
 			return fmt.Errorf("finding %s is %s, not open", findingID, record.Status)
@@ -159,7 +159,7 @@ func GrantOverrideDetail(root, findingID string, grant OverrideGrant) (GrantDeta
 			}
 			return fmt.Errorf("%s requested the override of %s and cannot also grant it: requester and granter are separate "+
 				"roles, and a grant by its requester is a self-served override (§9.7 of %s). The acknowledgement comes from "+
-				"outside the workflow. %s", by, findingID, overrideSpec, next)
+				"outside the workflow. %s", singleLine(by), findingID, overrideSpec, next)
 		}
 		if IsRunClosure(*record) && grant.Subject != nil {
 			record.RunUpdated = grant.Subject.RunUpdated // the grant closes the run as it stands now
@@ -184,7 +184,8 @@ const overrideSpec = "docs/specs/2026-08-31-pins-and-bug-class.md"
 // message only says what it allows: a grant by someone else, or the row's own way of closing, which differs by kind.
 // Each case mirrors the code that owns it, and must change with it:
 //   - a run closure: it stays pending, and a fresh request is taken once its run moves on (staleClosure);
-//   - a fixed finding re-requested to lift its run's hard stop (#147): only a grant;
+//   - a fixed finding re-requested to lift its run's hard stop (#147): only a grant lifts the stop, and a fresh run at a
+//     commit later than its recorded head closes the request as fixed again (resetFinding), so it can be re-filed;
 //   - a row imported from a committed log (#188): only a --previous-run chain naming its run (Reconcile), which needs
 //     that run in this clone's run records and not escalated (runchain.Resolve, ChainTo);
 //   - a mutation-freshness row: superseded by fresh evidence (supersedesFreshness);
@@ -193,9 +194,9 @@ const overrideSpec = "docs/specs/2026-08-31-pins-and-bug-class.md"
 //     chain, by a fresh run at a new head (the escalation reset, resetFinding).
 //
 // An escalated run's log still blocks after its rows close, until every blocker it lists carries a granted override
-// whose request names that run (reviewstate.EscalationLiftedByOverrides); a fixed finding or a superseded
-// mutation-freshness row takes that request afresh (RequestOverride's fixedWithEscalation), and no other closed row does. --escalation itself is free text, so a request carrying one keeps its row's
-// own way out.
+// whose request names that run (reviewstate.EscalationLiftedByOverrides). A fixed finding or a superseded
+// mutation-freshness row takes that request afresh (RequestOverride's fixedWithEscalation); no other closed row does.
+// --escalation itself is free text, so a request carrying one keeps its row's own way out.
 func pendingWayOut(record Record) string {
 	out := grantByAnother(record) + " "
 	switch {
@@ -203,14 +204,17 @@ func pendingWayOut(record Record) string {
 		return out + "The row stays pending; once the run moves on (an event other than an `fsm record` note), a fresh request is taken."
 	case record.FixedInRunID != "":
 		return out + "The finding is already fixed: this request asks to lift the hard stop named by " +
-			singleLine(record.OverrideEscalation) + " (only if that text is the run's ID), and only a grant does that."
+			singleLine(record.OverrideEscalation) + " (only if that text is the run's ID), and only a grant does that. " +
+			"A fresh gate run at a commit later than the one that fixed it closes this request as fixed again (the " +
+			"escalation reset), after which the lift can be re-filed under the right name."
 	case strings.HasPrefix(record.Fingerprint, ImportedFingerprintPrefix):
 		out += "Or fix it and re-run its gate with --previous-run naming " + record.RunID + ", which works only where this " +
 			"clone holds that run and it did not escalate: a fresh run never closes a row imported from a committed review log."
 	case IsFreshnessFingerprint(record.Fingerprint):
 		out += "Or re-run its gate with fresh mutation evidence (--mutation-report): a run that no longer raises it supersedes it."
 	case strings.HasPrefix(record.Fingerprint, UnresolvedReviewBlockersPrefix):
-		out += "Or clear the blockers it summarises: a pr-ready run that no longer raises it supersedes it (a superseded summary row takes none of the escalation requests below)."
+		out += "Or clear the blockers it summarises: a pr-ready run that no longer raises it supersedes it " +
+			"(a superseded summary row takes none of the escalation requests below)."
 	default:
 		out += "Or fix the finding and re-run its gate with --previous-run <run-id>: a run that no longer raises it closes " +
 			"it as fixed. If that run ESCALATED, --previous-run is refused: commit the fix and run the gate fresh at a new " +
@@ -229,7 +233,7 @@ func pendingWayOut(record Record) string {
 func grantByAnother(record Record) string {
 	return fmt.Sprintf("hand it to someone other than %s, who grants it under their own name: a human, or an authority "+
 		"explicitly designated as one (metareview override --help). The agent driving the run never grants it, under any name.",
-		record.OverrideRequestedBy)
+		singleLine(record.OverrideRequestedBy))
 }
 
 // ListOverrides returns every requested or granted override, newest first.

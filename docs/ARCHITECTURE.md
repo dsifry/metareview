@@ -427,8 +427,9 @@ Enforces review-before-push **in git**, not in a command-string parser (which is
   mirrors): a grant by someone else, or the row's own close — a finding's `--previous-run` fix, or a fresh run at a new
   head once its chain escalated (runchain refuses the chain then; the escalation reset closes it); a `--previous-run`
   chain naming an imported row's run (not escalated); fresh evidence for a freshness row; a run no longer raising
-  pr-ready's summary. A fixed finding's lift request and a pending run closure have none (a closure takes a fresh
-  request once its run moves on). Every other one adds that an escalated log keeps blocking until each blocker it lists
+  pr-ready's summary. A fixed finding's lift request is lifted only by a grant, though a fresh run at a later commit
+  closes the request as fixed again so it can be re-filed; a pending run closure has none (it takes a fresh request
+  once its run moves on). Every other one adds that an escalated log keeps blocking until each blocker it lists
   carries a granted override requested with `--escalation <run-id>` (`EscalationLiftedByOverrides`; `--escalation` is
   free text, so only the run's ID lifts it), which a fixed finding or a superseded freshness row takes afresh (no other
   closed row does). The refusals carry no ready-to-paste grant command. A
