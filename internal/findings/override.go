@@ -193,8 +193,8 @@ const overrideSpec = "docs/specs/2026-08-31-pins-and-bug-class.md"
 //     chain, by a fresh run at a new head (the escalation reset, resetFinding).
 //
 // An escalated run's log still blocks after its rows close, until every blocker it lists carries a granted override
-// whose request names that run (reviewstate.EscalationLiftedByOverrides); a closed (fixed or superseded) row takes
-// that request afresh (RequestOverride). --escalation itself is free text, so a request carrying one keeps its row's
+// whose request names that run (reviewstate.EscalationLiftedByOverrides); a fixed finding or a superseded
+// mutation-freshness row takes that request afresh (RequestOverride's fixedWithEscalation), and no other closed row does. --escalation itself is free text, so a request carrying one keeps its row's
 // own way out.
 func pendingWayOut(record Record) string {
 	out := grantByAnother(record) + " "
@@ -202,15 +202,15 @@ func pendingWayOut(record Record) string {
 	case IsRunClosure(record):
 		return out + "The row stays pending; once the run moves on (an event other than an `fsm record` note), a fresh request is taken."
 	case record.FixedInRunID != "":
-		return out + "The finding is already fixed: this request asks to lift the hard stop of " + singleLine(record.OverrideEscalation) +
-			", and only a grant does that."
+		return out + "The finding is already fixed: this request asks to lift the hard stop named by " +
+			singleLine(record.OverrideEscalation) + " (only if that text is the run's ID), and only a grant does that."
 	case strings.HasPrefix(record.Fingerprint, ImportedFingerprintPrefix):
 		out += "Or fix it and re-run its gate with --previous-run naming " + record.RunID + ", which works only where this " +
 			"clone holds that run and it did not escalate: a fresh run never closes a row imported from a committed review log."
 	case IsFreshnessFingerprint(record.Fingerprint):
 		out += "Or re-run its gate with fresh mutation evidence (--mutation-report): a run that no longer raises it supersedes it."
 	case strings.HasPrefix(record.Fingerprint, UnresolvedReviewBlockersPrefix):
-		out += "Or clear the blockers it summarises: a pr-ready run that no longer raises it supersedes it."
+		out += "Or clear the blockers it summarises: a pr-ready run that no longer raises it supersedes it (a superseded summary row takes none of the escalation requests below)."
 	default:
 		out += "Or fix the finding and re-run its gate with --previous-run <run-id>: a run that no longer raises it closes " +
 			"it as fixed. If that run ESCALATED, --previous-run is refused: commit the fix and run the gate fresh at a new " +
@@ -220,7 +220,8 @@ func pendingWayOut(record Record) string {
 		out += " This request names the escalation " + escalation + "; it lifts a run's hard stop only if that text is the run's ID."
 	}
 	return out + " An ESCALATED run keeps blocking until every blocker its log lists carries a granted override requested " +
-		"with --escalation <that run's ID>; a closed row takes that request afresh, filed by the agent under its own --by."
+		"with --escalation <that run's ID>; a fixed finding or a superseded mutation-freshness row takes that request " +
+		"afresh, filed by the agent under its own --by."
 }
 
 // grantByAnother names who may grant a requested override. It deliberately carries no ready-to-paste grant command:

@@ -83,7 +83,7 @@ A blocking finding is normally cleared by fixing it. When that is not possible a
 deliberately stepped outside of — an escalation — record it rather than working around it:
 
 ```bash
-metareview override request <finding-id> --reason "<why the workflow was exited>" [--escalation "<context>"]
+metareview override request <finding-id> --reason "<why the workflow was exited>" [--escalation <run-id>]
 metareview override grant   <finding-id> --reason "<why the exception is accepted>"
 metareview override list [--pending]
 ```

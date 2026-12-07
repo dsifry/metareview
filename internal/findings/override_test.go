@@ -836,8 +836,8 @@ func TestARefiledPendingRequestSaysWhatToDoNext(t *testing.T) {
 		"a new commit (a new head)",
 		"every blocker its log lists",
 		"--escalation <that run's ID>",
-		"takes that request afresh, filed by the agent under its own --by",
-	}, []string{"override grant mrvf-1", "requester's own name"})
+		"a fixed finding or a superseded mutation-freshness row takes that request afresh, filed by the agent under its own --by",
+	}, []string{"override grant mrvf-1", "requester's own name", "names the escalation", "a closed row"})
 }
 
 // Rows that never take the fix transition name their own way out instead of "closes it as fixed".
@@ -855,11 +855,15 @@ func TestAPendingRefusalNamesEachRowKindsOwnWayOut(t *testing.T) {
 		[]string{"closes it as fixed", "--previous-run"})
 
 	// #147: a request to lift the hard stop of an already-fixed finding's run — only a grant does it.
+	// It is checked before the row's kind (an imported fixed row is still only a grant away), and its free-text
+	// escalation is flattened and carries the run-ID caveat.
 	fixed := openBlocker("mrvf-4")
-	fixed.Status, fixed.FixedInRunID, fixed.OverrideEscalation = "fixed", "mrv-run-2", "mrv-run-1"
+	fixed.Status, fixed.FixedInRunID, fixed.OverrideEscalation = "fixed", "mrv-run-2", "mrv-run-1\nescalated"
+	fixed.Fingerprint = ImportedFingerprintPrefix + "mrvf-4"
 	checkMessage(t, pendingRefusal(t, fixed, nil),
-		[]string{"someone other than Pat Human", "already fixed", "lift the hard stop of mrv-run-1", "only a grant does that"},
-		[]string{"--previous-run", "supersedes", "--mutation-report"})
+		[]string{"someone other than Pat Human", "already fixed", "lift the hard stop named by mrv-run-1 escalated",
+			"only if that text is the run's ID", "only a grant does that"},
+		[]string{"--previous-run", "supersedes", "--mutation-report", "\n"})
 
 	// --escalation is free text: a request carrying one keeps its row kind's own way out (a superseded freshness row,
 	// #147, is superseded again by fresh evidence; an open finding is fixed), and the message adds when a hard stop
@@ -890,7 +894,8 @@ func TestAPendingRefusalNamesEachRowKindsOwnWayOut(t *testing.T) {
 	summary2 := openBlocker("mrvf-8")
 	summary2.Fingerprint = UnresolvedReviewBlockersPrefix + "x"
 	summary2.OverrideEscalation = "mrv-run-1"
-	checkMessage(t, pendingRefusal(t, summary2, nil), []string{"clear the blockers it summarises", "every blocker its log lists"}, nil)
+	checkMessage(t, pendingRefusal(t, summary2, nil),
+		[]string{"clear the blockers it summarises", "every blocker its log lists", "a superseded summary row takes none"}, nil)
 
 	// #179: an abandoned run's closure has no fix to record; once the run moves on, a fresh request is taken.
 	subject := AbandonedRunRecord("mrv-run-1", "(t @ fix)", "", "", "u1", "t0")

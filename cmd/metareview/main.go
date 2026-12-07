@@ -1446,9 +1446,9 @@ Pitfalls:
   - An ESCALATED run keeps blocking until every blocker its log lists carries a granted override requested with
     --escalation <run-id>. Granting a request without it lifts nothing, and leaves that row unable to take one.
   - Filed under the wrong name? Fix the finding so its row closes: re-run its gate with --previous-run <run-id>,
-    or, if that run escalated, commit and run the gate fresh at a new commit (a new head). Then the agent files
+    or, if that run escalated, commit and run the gate fresh at a new commit (a new head). If that run escalated,
+    the agent then files, for a human to grant (a fixed finding takes it afresh):
     metareview override request <id> --by "<agent name>" --escalation <run-id> --reason "<why>"
-    (a closed row takes it afresh) for a human to grant.
   - A grant with no request is accepted, but it is recorded as self-served (§9.7). The agent driving the run
     never runs override grant, not even in a human's name, and never with a defaulted --by.
 `

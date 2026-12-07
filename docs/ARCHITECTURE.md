@@ -430,7 +430,8 @@ Enforces review-before-push **in git**, not in a command-string parser (which is
   pr-ready's summary. A fixed finding's lift request and a pending run closure have none (a closure takes a fresh
   request once its run moves on). Every other one adds that an escalated log keeps blocking until each blocker it lists
   carries a granted override requested with `--escalation <run-id>` (`EscalationLiftedByOverrides`; `--escalation` is
-  free text, so only the run's ID lifts it), which a closed row takes afresh. The refusals carry no ready-to-paste grant command. A
+  free text, so only the run's ID lifts it), which a fixed finding or a superseded freshness row takes afresh (no other
+  closed row does). The refusals carry no ready-to-paste grant command. A
   `--by` defaulted to git `user.email`, and a grant with no request on record (`GrantOverrideDetail`, the row the §9.7
   `learning.selfServed` flags), each print a note. `override --help` prints the roles. **Closing an abandoned FSM run (#179):**
   `override request|grant <run-id>` on a run of the store left in a non-terminal state files a closure row
