@@ -78,6 +78,11 @@ func RequestOverride(root, findingID string, request OverrideRequest) error {
 		// is what makes the later grant two-phase (requester ≠ grantor).
 		fixedWithEscalation := (record.Status == "fixed" || supersededFreshness(*record)) && strings.TrimSpace(request.Escalation) != ""
 		reclose := staleClosure(*record, request.Subject)
+		if record.Status == StatusOverridePending && !reclose {
+			return fmt.Errorf("finding %s is %s, not open: %s requested its override at %s, and a pending request "+
+				"cannot be re-filed under any name. Next: %s", findingID, record.Status, record.OverrideRequestedBy,
+				record.OverrideRequestedAt, pendingWayOut(*record))
+		}
 		if record.Status != "open" && !fixedWithEscalation && !reclose {
 			return fmt.Errorf("finding %s is %s, not open", findingID, record.Status)
 		}
@@ -133,7 +138,13 @@ func GrantOverride(root, findingID string, grant OverrideGrant) error {
 			record.OverrideRequestedBy, record.OverrideRequestedAt, record.OverrideRequestReason = "", "", ""
 		}
 		if strings.EqualFold(by, record.OverrideRequestedBy) {
-			return fmt.Errorf("%s requested this override and cannot also grant it; acknowledgement comes from outside the workflow", by)
+			next := grantByAnother(*record) + "."
+			if record.Status == StatusOverridePending {
+				next = "a pending request cannot be re-filed under another name, so " + pendingWayOut(*record)
+			}
+			return fmt.Errorf("%s requested the override of %s and cannot also grant it: requester and granter are separate "+
+				"roles (§4.1), and a grant by its requester is a self-served override (§9.7). The acknowledgement comes from "+
+				"outside the workflow: %s", by, findingID, next)
 		}
 		if IsRunClosure(*record) && grant.Subject != nil {
 			record.RunUpdated = grant.Subject.RunUpdated // the grant closes the run as it stands now
@@ -145,6 +156,26 @@ func GrantOverride(root, findingID string, grant OverrideGrant) error {
 		record.UpdatedAt = now
 		return nil
 	})
+}
+
+// pendingWayOut names the exits from a pending request, for the refusals that meet one: the request cannot be
+// re-filed (RequestOverride) and its requester cannot grant it (GrantOverride), so an agent that filed it under a
+// human's name, or a human who filed it themselves, would otherwise be left at a dead end. The rule is unchanged; the
+// message only says what it allows: a grant by someone else under their own name, or the record's own way of closing —
+// a fix a --previous-run chain records for a finding, or a new event for an abandoned run's closure (staleClosure).
+func pendingWayOut(record Record) string {
+	grant := grantByAnother(record)
+	if IsRunClosure(record) {
+		return grant + "; or, once the run moves on (a new event), a fresh request is taken."
+	}
+	return grant + "; or fix the finding and re-run its gate with --previous-run <run-id>, which closes it as fixed."
+}
+
+// grantByAnother names who may grant a requested override, and the command that does it.
+func grantByAnother(record Record) string {
+	return fmt.Sprintf("someone other than %s — a human, under their own name — grants it with "+
+		"`metareview override grant %s --by \"<their name>\" --reason \"<why the exception is accepted>\"`",
+		record.OverrideRequestedBy, record.ID)
 }
 
 // ListOverrides returns every requested or granted override, newest first.

@@ -742,3 +742,119 @@ func TestAStalePendingClosureIsNotAcknowledgedAsIs(t *testing.T) {
 		t.Fatalf("a grant on a stale request is a direct decision on the current state: %+v", got)
 	}
 }
+
+// The requester's own grant is refused, and the refusal says what to do next: who may grant (a human other than the
+// requester, under their own name), why (§4.1 separation, §9.7 self-served), and the command that does it — so an
+// agent that filed the request under a human's name, or a human who tries to grant their own request, is not left at a
+// dead end.
+func TestTheRequesterRefusalSaysWhoMayGrant(t *testing.T) {
+	root := t.TempDir()
+	seedRecord(t, root, openBlocker("mrvf-1"))
+	if err := RequestOverride(root, "mrvf-1", OverrideRequest{
+		By: "Carl Jackson", Reason: "filed by an agent under the human's name", Now: "2026-08-27T01:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := GrantOverride(root, "mrvf-1", OverrideGrant{By: "carl jackson", Reason: "acknowledging the exception", Now: "2026-08-27T02:00:00Z"})
+	if err == nil {
+		t.Fatal("the requester cannot grant")
+	}
+	for _, want := range []string{
+		"carl jackson requested the override of mrvf-1 and cannot also grant it",
+		"§4.1", "§9.7", "self-served",
+		"someone other than Carl Jackson",
+		`metareview override grant mrvf-1 --by "<their name>"`,
+		"cannot be re-filed",
+		"--previous-run",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal lacks %q:\n%s", want, err)
+		}
+	}
+}
+
+// A pending request cannot be re-filed — under any name — and the refusal names who filed it and the ways out: a grant
+// by someone else, or a fix that a --previous-run chain records.
+func TestARefiledPendingRequestSaysWhatToDoNext(t *testing.T) {
+	root := t.TempDir()
+	seedRecord(t, root, openBlocker("mrvf-1"))
+	if err := RequestOverride(root, "mrvf-1", OverrideRequest{
+		By: "Carl Jackson", Reason: "filed by an agent under the human's name", Now: "2026-08-27T01:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := RequestOverride(root, "mrvf-1", OverrideRequest{By: "claude-agent", Reason: "re-filing under the agent's own name", Now: "2026-08-27T02:00:00Z"})
+	if err == nil {
+		t.Fatal("a pending request cannot be re-filed")
+	}
+	for _, want := range []string{
+		"finding mrvf-1 is override-pending, not open",
+		"Carl Jackson requested its override at 2026-08-27T01:00:00Z",
+		"cannot be re-filed",
+		"someone other than Carl Jackson",
+		`metareview override grant mrvf-1 --by "<their name>"`,
+		"--previous-run",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal lacks %q:\n%s", want, err)
+		}
+	}
+	if got := loadOne(t, root); got.OverrideRequestedBy != "Carl Jackson" {
+		t.Fatalf("the refused re-filing must leave the request as filed: %+v", got)
+	}
+}
+
+// An abandoned run's closure has no fix to record, so its pending-request refusal names the run's own way out instead:
+// once the run moves on, a fresh request is taken.
+func TestARefiledPendingRunClosureSaysTheRunMustMoveOn(t *testing.T) {
+	root := t.TempDir()
+	subject := AbandonedRunRecord("mrv-run-1", "(t @ fix)", "", "", "u1", "t0")
+	request := OverrideRequest{By: "Carl Jackson", Reason: "a run nobody will finish", Now: "t1", Subject: &subject}
+	if err := RequestOverride(root, "mrv-run-1", request); err != nil {
+		t.Fatal(err)
+	}
+	request.By = "claude-agent"
+	err := RequestOverride(root, "mrv-run-1", request)
+	if err == nil {
+		t.Fatal("a pending closure cannot be re-filed while its run stands still")
+	}
+	for _, want := range []string{"is override-pending, not open", "someone other than Carl Jackson", "once the run moves on"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal lacks %q:\n%s", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "--previous-run") {
+		t.Errorf("a run closure has no fix to chain:\n%s", err)
+	}
+}
+
+// Other closed states keep the plain refusal: there is no pending request to explain.
+func TestAClosedFindingRefusalStaysPlain(t *testing.T) {
+	root := t.TempDir()
+	fixed := openBlocker("mrvf-1")
+	fixed.Status = "fixed"
+	seedRecord(t, root, fixed)
+	err := RequestOverride(root, "mrvf-1", OverrideRequest{By: "a", Reason: "a good reason for the exception", Now: "t"})
+	if err == nil || err.Error() != "finding mrvf-1 is fixed, not open" {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// A request that a fix then closed (fixed, its requester and escalation kept) is no longer pending: the requester's
+// grant is still refused, but the refusal names only the grant by someone else — no re-filing, no fix to make.
+func TestTheRequesterRefusalOnAFixedRequestNamesOnlyTheGrant(t *testing.T) {
+	root := t.TempDir()
+	row := openBlocker("mrvf-1")
+	row.Status, row.FixedInRunID = "fixed", "mrv-run-2"
+	row.OverrideRequestedBy, row.OverrideEscalation = "orchestrator", "mrv-run-1 escalated"
+	seedRecord(t, root, row)
+	err := GrantOverride(root, "mrvf-1", OverrideGrant{By: "orchestrator", Reason: "lifting my own escalation", Now: "t"})
+	if err == nil || !strings.Contains(err.Error(), "someone other than orchestrator") {
+		t.Fatalf("got %v", err)
+	}
+	for _, not := range []string{"re-filed", "--previous-run", "moves on"} {
+		if strings.Contains(err.Error(), not) {
+			t.Errorf("a fixed request's refusal must not mention %q:\n%s", not, err)
+		}
+	}
+}

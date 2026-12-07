@@ -422,7 +422,11 @@ Enforces review-before-push **in git**, not in a command-string parser (which is
   with `--previous-run`. Editing a file invalidates only its own shard.
 - **Overrides** (`override request` / `grant`): requesting does NOT clear the gate; granting must come from
   **outside** the workflow (a human/authority) — the requester cannot grant. `--by` is audit metadata, not
-  authentication. An override is never a fix (`fixedInRunId` stays empty). **Closing an abandoned FSM run (#179):**
+  authentication. An override is never a fix (`fixedInRunId` stays empty). The refusals (requester grants; a pending
+  request re-filed) name the way out: a grant by someone else, or the row's own close (a `--previous-run` fix; a run
+  closure once its run moves on). A grant with no request, or a request whose `--by` defaulted to git `user.email`,
+  prints a note. The §9.7 monitor (`learning.selfServed`) still flags a grant with no request.
+  `override --help` prints the roles. **Closing an abandoned FSM run (#179):**
   `override request|grant <run-id>` on a run of the store left in a non-terminal state files a closure row
   (`findings.AbandonedRunRecord`: fingerprint `fsm:abandoned-run:<id>`, the run's own branch and init head, advisory —
   bookkeeping no review gate counts). A request alone leaves the run blocking `status` (it names who asked); once

@@ -94,6 +94,10 @@ metareview override list [--pending]
 - **Granting** is the acknowledgement, and must come from outside the workflow — a human, or an authority
   explicitly designated as such. A reviewing agent never grants an override on its own findings. The actor
   that requested an override is refused if it also tries to grant it.
+- **As an agent, request under your own name** (`--by "<agent name>"`). The default is the checkout's git
+  `user.email`, often the human's, and a request filed in the human's name is one that human can never grant. A
+  pending request can't be re-filed under any name. Never grant, not even in a human's name: a grant with no request
+  is accepted but recorded as self-served (§9.7). See USAGE.md, "Who requests, who grants".
 - `--by` (or the local git identity it defaults to) is **audit metadata, not authentication**: it records
   who claims to have acted. A local CLI cannot verify an identity, so the separation of requesting from
   granting is enforced against the accidental case, not against an actor that misreports itself. Where that
