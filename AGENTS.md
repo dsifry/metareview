@@ -79,7 +79,7 @@ instead of working around it:
 - As the agent driving a run, always request under your own name (`--by "<agent name>"`). Without `--by` the actor
   is the checkout's git `user.email`, often the human's, and a request filed in the human's name is one that human can
   never grant. A pending request can't be re-filed under any name; the refusal names its way out. Never grant, not
-  even in a human's name: a grant with no request is accepted but recorded as self-served (§9.7 of
+  even in a human's name, and never with a defaulted `--by`: a grant with no request is accepted but recorded as self-served (§9.7 of
   `docs/specs/2026-08-31-pins-and-bug-class.md`). See USAGE.md, "Who requests, who grants", or `metareview override --help`.
 
 A blocker that exists only in a committed review log (no local ledger row) can be overridden too: the command

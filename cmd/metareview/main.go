@@ -112,7 +112,7 @@ Usage:
   metareview status [--json]
   metareview fsm <subcommand> [flags]        (metareview fsm --agent-prompt for the driver contract)
 
-  metareview override request <finding-id> --reason "<text>" [--by <who>] [--escalation "<text>"]
+  metareview override request <finding-id> --reason "<text>" [--by <who>] [--escalation <run-id>]
   metareview override grant <finding-id> --reason "<text>" [--by <who>]
   metareview override list [--pending]
   metareview override --help                 (who requests, who grants, and why)
@@ -1416,9 +1416,11 @@ func handleOverride(args []string) {
 const overrideHelp = `metareview override: record a process exception instead of working around a blocker
 
 Usage:
-  metareview override request <finding-id|run-id> --reason "<text>" [--by <who>] [--escalation "<text>"]
+  metareview override request <finding-id|run-id> --reason "<text>" [--by <who>] [--escalation <run-id>]
   metareview override grant   <finding-id|run-id> --reason "<text>" [--by <who>]
   metareview override list [--pending]
+
+  --escalation is recorded as free text, but only the escalated run's ID lifts that run's hard stop.
 
 Requester and granter are separate roles:
   request  Whoever is driving the run, an agent included, files the request under its OWN name. Without --by,
@@ -1440,13 +1442,15 @@ Recommended flow:
 Pitfalls:
   - Never file a request in a human's name: that human can then never grant it.
   - A pending request cannot be re-filed, under any name. Its ways out are a grant by someone other than its
-    requester, or the row closing on its own; the refusal names how for the row in hand. For an ordinary finding:
-    fix it and re-run its gate with --previous-run <run-id>. If that run escalated, --previous-run is refused:
-    commit the fix and run the gate fresh at a new commit (a new head), which closes the row as fixed, then
-    request the escalation's lift under your own name (override request <id> --escalation <run-id>) for a
-    human to grant. That is also the way back from a request filed under the wrong name.
+    requester, or the row closing on its own; the refusal names how for the row in hand.
+  - An ESCALATED run keeps blocking until every blocker its log lists carries a granted override requested with
+    --escalation <run-id>. Granting a request without it lifts nothing, and leaves that row unable to take one.
+  - Filed under the wrong name? Fix the finding so its row closes: re-run its gate with --previous-run <run-id>,
+    or, if that run escalated, commit and run the gate fresh at a new commit (a new head). Then the agent files
+    metareview override request <id> --by "<agent name>" --escalation <run-id> --reason "<why>"
+    (a closed row takes it afresh) for a human to grant.
   - A grant with no request is accepted, but it is recorded as self-served (§9.7). The agent driving the run
-    never grants, not even in a human's name.
+    never runs override grant, not even in a human's name, and never with a defaulted --by.
 `
 
 func printOverride(record findings.Record) {

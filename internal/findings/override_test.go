@@ -766,7 +766,7 @@ func TestTheRequesterRefusalSaysWhoMayGrant(t *testing.T) {
 		"a human, or an authority explicitly designated as one",
 		"The agent driving the run never grants it, under any name",
 		"metareview override --help",
-		"cannot be re-filed",
+		"cannot be re-filed under any name",
 		"--previous-run", "a new commit (a new head)",
 	} {
 		if !strings.Contains(err.Error(), want) {
@@ -830,12 +830,14 @@ func TestARefiledPendingRequestSaysWhatToDoNext(t *testing.T) {
 		"re-run its gate with --previous-run <run-id>",
 		"closes it as fixed",
 		// After an escalation: --previous-run is refused, a fresh run at a new head fixes the row, and the escalated
-		// run's hard stop still needs a granted --escalation request — which a fixed finding takes afresh.
+		// run's hard stop still needs every blocker of its log overridden with --escalation <run-id> — a request a
+		// closed row takes afresh, filed by the agent under its own --by.
 		"If that run ESCALATED, --previous-run is refused",
 		"a new commit (a new head)",
-		"--escalation <run-id>",
-		"a fixed finding takes that request afresh",
-	}, []string{"override grant mrvf-1"})
+		"every blocker its log lists",
+		"--escalation <that run's ID>",
+		"takes that request afresh, filed by the agent under its own --by",
+	}, []string{"override grant mrvf-1", "requester's own name"})
 }
 
 // Rows that never take the fix transition name their own way out instead of "closes it as fixed".
@@ -852,33 +854,48 @@ func TestAPendingRefusalNamesEachRowKindsOwnWayOut(t *testing.T) {
 		[]string{"someone other than Pat Human", "clear the blockers it summarises", "supersedes it"},
 		[]string{"closes it as fixed", "--previous-run"})
 
-	// A request that carries --escalation asks to lift a run's hard stop, which only a granted --escalation override
-	// lifts (reviewstate.EscalationLiftedByOverrides) — whatever else would close the row. Both #147 shapes: an
-	// already-fixed finding, and a superseded freshness row (no FixedInRunID) that the freshness advice would only
-	// re-supersede.
+	// #147: a request to lift the hard stop of an already-fixed finding's run — only a grant does it.
 	fixed := openBlocker("mrvf-4")
 	fixed.Status, fixed.FixedInRunID, fixed.OverrideEscalation = "fixed", "mrv-run-2", "mrv-run-1"
 	checkMessage(t, pendingRefusal(t, fixed, nil),
-		[]string{"someone other than Pat Human", "asks to lift the escalation of mrv-run-1", "only a granted --escalation override lifts it"},
+		[]string{"someone other than Pat Human", "already fixed", "lift the hard stop of mrv-run-1", "only a grant does that"},
 		[]string{"--previous-run", "supersedes", "--mutation-report"})
+
+	// --escalation is free text: a request carrying one keeps its row kind's own way out (a superseded freshness row,
+	// #147, is superseded again by fresh evidence; an open finding is fixed), and the message adds when a hard stop
+	// lifts. The text is flattened to one line.
 	stale := openBlocker("mrvf-5")
 	stale.Status, stale.Fingerprint, stale.OverrideEscalation = StatusSuperseded, "mutation:stale:gremlins:x", "mrv-run-1"
 	checkMessage(t, pendingRefusal(t, stale, nil),
-		[]string{"asks to lift the escalation of mrv-run-1", "only a granted --escalation override lifts it"},
-		[]string{"--mutation-report", "supersedes"})
+		[]string{"--mutation-report", "supersedes it", "names the escalation mrv-run-1", "every blocker its log lists"},
+		[]string{"closes it as fixed"})
+	context := openBlocker("mrvf-7")
+	context.OverrideEscalation = "chain exhausted\nattempt 3 of 3"
+	err := pendingRefusal(t, context, nil)
+	checkMessage(t, err,
+		[]string{"re-run its gate with --previous-run <run-id>", "names the escalation chain exhausted attempt 3 of 3", "only if that text is the run's ID"},
+		[]string{"\n"})
 
 	// #188: a row imported from a committed review log closes only through a --previous-run chain naming its run,
-	// which needs that run in this clone; a fresh run never closes it.
+	// which needs that run in this clone and refuses an escalated one; a fresh run never closes it. A carried
+	// --escalation keeps the imported way out (the case order matters).
 	imported := openBlocker("mrvf-6")
 	imported.Fingerprint = ImportedFingerprintPrefix + "mrvf-6"
+	imported.OverrideEscalation = "mrv-run-1"
 	checkMessage(t, pendingRefusal(t, imported, nil),
-		[]string{"someone other than Pat Human", "--previous-run naming mrv-run-1", "only where this clone holds that run", "a fresh run never closes"},
+		[]string{"someone other than Pat Human", "--previous-run naming mrv-run-1", "only where this clone holds that run and it did not escalate",
+			"a fresh run never closes", "every blocker its log lists"},
 		[]string{"a new commit (a new head)"})
+
+	summary2 := openBlocker("mrvf-8")
+	summary2.Fingerprint = UnresolvedReviewBlockersPrefix + "x"
+	summary2.OverrideEscalation = "mrv-run-1"
+	checkMessage(t, pendingRefusal(t, summary2, nil), []string{"clear the blockers it summarises", "every blocker its log lists"}, nil)
 
 	// #179: an abandoned run's closure has no fix to record; once the run moves on, a fresh request is taken.
 	subject := AbandonedRunRecord("mrv-run-1", "(t @ fix)", "", "", "u1", "t0")
 	checkMessage(t, pendingRefusal(t, subject, &subject),
-		[]string{"is override-pending, not open", "someone other than Pat Human", "once the run moves on", "fsm record"},
+		[]string{"is override-pending, not open", "someone other than Pat Human", "The row stays pending", "once the run moves on", "fsm record"},
 		[]string{"--previous-run", "closes it as fixed"})
 }
 
@@ -948,5 +965,46 @@ func TestGrantOverrideDetailReportsAnUnrequestedGrant(t *testing.T) {
 	grant.Subject = &moved
 	if detail, err := GrantOverrideDetail(root, "mrv-run-1", grant); err != nil || !detail.Unrequested {
 		t.Fatalf("a stale closure's re-grant has no request on record: %+v %v", detail, err)
+	}
+}
+
+// The documented way back from a request filed under the wrong name, run through the ledger: the agent's request is
+// filed in the human's name, so the human cannot grant it and it cannot be re-filed. The fix lands at a new head after
+// the run escalated, and the escalation reset closes the row as fixed. The fixed finding then takes the lift request
+// afresh, filed by the agent under its own --by and naming the escalated run, and the human grants it.
+func TestAWrongNameRequestRecoversThroughAFixAndAnEscalationRequest(t *testing.T) {
+	root := t.TempDir()
+	run := Run{ID: "mrv-run-1", Scope: "pr-ready", Target: map[string]string{"branch": "b"}, GitHead: "head1"}
+	input := Input{Fingerprint: "pr:security:eval", Title: "Unsafe eval introduced", Severity: "critical", Classification: "blocking"}
+	if _, err := Reconcile(root, run, []Input{input}, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	id := loadOne(t, root).ID
+	if err := RequestOverride(root, id, OverrideRequest{By: "pat@example.com", Reason: "defaulted to the human's email", Now: "t1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := GrantOverride(root, id, OverrideGrant{By: "pat@example.com", Reason: "granting the exception", Now: "t2"}); err == nil {
+		t.Fatal("the person the request names cannot grant it")
+	}
+	if err := RequestOverride(root, id, OverrideRequest{By: "claude-agent", Reason: "re-filing under my own name", Now: "t2"}); err == nil {
+		t.Fatal("a pending request cannot be re-filed")
+	}
+	// mrv-run-1 escalated; the gate runs fresh at a new head, the reset names its chain, and the finding is gone.
+	next := Run{ID: "mrv-run-2", Scope: "pr-ready", Target: run.Target, GitHead: "head2"}
+	if _, err := Reconcile(root, next, nil, Options{ResetRunIDs: []string{run.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadOne(t, root); got.Status != "fixed" {
+		t.Fatalf("the escalation reset closes the pending row as fixed: %+v", got)
+	}
+	if err := RequestOverride(root, id, OverrideRequest{By: "claude-agent", Reason: "lift the escalated run's hard stop", Escalation: run.ID, Now: "t3"}); err != nil {
+		t.Fatalf("a fixed finding takes the --escalation request afresh: %v", err)
+	}
+	if err := GrantOverride(root, id, OverrideGrant{By: "pat@example.com", Reason: "the fix is in; lifting the stop", Now: "t4"}); err != nil {
+		t.Fatalf("the human grants the agent's request: %v", err)
+	}
+	got := loadOne(t, root)
+	if got.Status != StatusOverridden || got.OverrideRequestedBy != "claude-agent" || got.OverrideGrantedBy != "pat@example.com" || got.OverrideEscalation != run.ID {
+		t.Fatalf("a two-party override naming the escalated run: %+v", got)
 	}
 }

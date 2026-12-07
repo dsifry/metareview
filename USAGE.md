@@ -276,25 +276,34 @@ Pitfalls:
   checkout's `git config user.email`, which in a human's checkout is the human's, so an agent passes its own `--by`.
   The CLI prints a note when `--by` was defaulted, on a request or a grant.
 - **A pending request can't be re-filed, under any name**: `finding … is override-pending, not open`. It has two
-  ways out: a grant by someone other than its requester, or the row closing on its own. The refusal names how the
-  row in hand closes:
+  ways out: a grant by someone other than its requester, or the row closing on its own. The refusal names the way for
+  the row in hand:
 
-  | Row | How it closes without a grant |
+  | Row | Its own way out (besides a grant) |
   |---|---|
   | A finding | Fix it and re-run its gate with `--previous-run <run-id>`; a run that no longer raises it closes it as fixed. If that run ESCALATED, `--previous-run` is refused: commit the fix and run the gate fresh at a new commit (a new head), which closes it as fixed. |
-  | A request carrying `--escalation <run-id>` | It doesn't: the escalated run keeps blocking until a granted `--escalation` override lifts it. |
-  | A row imported from a committed review log | Only a `--previous-run` chain naming the run that raised it, where this clone holds that run. |
+  | A fixed finding re-requested to lift its run's hard stop | None: only a grant lifts it. |
+  | A row imported from a committed review log | A `--previous-run` chain naming the run that raised it, where this clone holds that run and it did not escalate. A fresh run never closes it. |
   | A mutation-freshness row | A gate run with fresh `--mutation-report` evidence that no longer raises it supersedes it. |
   | pr-ready's "Unresolved review blockers" summary | A pr-ready run that no longer raises it supersedes it. |
-  | An abandoned run's closure | Once the run moves on, a fresh request is taken. |
+  | An abandoned run's closure | None: it stays pending, but once the run moves on a fresh request is taken. |
 
+- **An ESCALATED run keeps blocking after its rows close**, until every blocker its review log lists carries a granted
+  override whose request names that run: `--escalation <run-id>`. `--escalation` is recorded as free text, but only the
+  run's ID lifts its hard stop. A closed (fixed or superseded) row takes that request afresh. Granting a request that
+  lacks `--escalation` lifts nothing, and leaves that row overridden, unable to take one, so after an escalation grant
+  only requests that name the run.
 - **A request filed under the wrong name** (say, an agent's request in the human's name) can't be re-filed while it
-  is pending, and the person it names can't grant it. Either someone else grants it, or the finding is fixed so the
-  row closes, as above. After an escalation the fix doesn't lift the run's hard stop, so the agent then requests the
-  lift under its own name (`metareview override request <id> --by "<agent name>" --escalation <run-id> --reason …`;
-  a fixed finding takes that request afresh) and the human grants it.
-- **The agent driving the run never grants**, not even in a human's name. A grant with no request is accepted, but it
-  is recorded as self-served, and the CLI prints a note saying so.
+  is pending, and the person it names can't grant it. Either someone else grants it, or the finding is fixed so its row
+  closes, as above. After an escalation, the agent then files the lift for each blocker under its own name, and the
+  human grants it:
+
+  ```bash
+  metareview override request <id> --by "<agent name>" --escalation <run-id> --reason "<why the stop should lift>"
+  ```
+- **The agent driving the run never grants**, not even in a human's name, and never with a defaulted `--by` (which
+  records the grant in the human's name). A grant with no request is accepted, but it is recorded as self-served, and
+  the CLI prints a note saying so.
 
 These rules stop the accidental case, not an actor that misreports itself. `metareview override --help` prints this
 summary.

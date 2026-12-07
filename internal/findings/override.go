@@ -155,7 +155,7 @@ func GrantOverrideDetail(root, findingID string, grant OverrideGrant) (GrantDeta
 		if strings.EqualFold(by, record.OverrideRequestedBy) {
 			next := "Next: " + grantByAnother(*record)
 			if record.Status == StatusOverridePending {
-				next = "A pending request cannot be re-filed under another name. Next: " + pendingWayOut(*record)
+				next = "A pending request cannot be re-filed under any name. Next: " + pendingWayOut(*record)
 			}
 			return fmt.Errorf("%s requested the override of %s and cannot also grant it: requester and granter are separate "+
 				"roles, and a grant by its requester is a self-served override (§9.7 of %s). The acknowledgement comes from "+
@@ -183,37 +183,44 @@ const overrideSpec = "docs/specs/2026-08-31-pins-and-bug-class.md"
 // human's name, or a human who filed it themselves, would otherwise be left at a dead end. The rule is unchanged; the
 // message only says what it allows: a grant by someone else, or the row's own way of closing, which differs by kind.
 // Each case mirrors the code that owns it, and must change with it:
-//   - a run closure: a fresh request once its run moves on (staleClosure);
-//   - a request carrying --escalation: only a grant lifts a run's hard stop (reviewstate.EscalationLiftedByOverrides),
-//     whatever else closes the row — including the two #147 shapes, a fixed finding and a superseded freshness row;
+//   - a run closure: it stays pending, and a fresh request is taken once its run moves on (staleClosure);
+//   - a fixed finding re-requested to lift its run's hard stop (#147): only a grant;
 //   - a row imported from a committed log (#188): only a --previous-run chain naming its run (Reconcile), which needs
-//     that run in this clone's run records (runchain.ChainTo);
+//     that run in this clone's run records and not escalated (runchain.Resolve, ChainTo);
 //   - a mutation-freshness row: superseded by fresh evidence (supersedesFreshness);
 //   - pr-ready's summary row: superseded by a run that no longer raises it (supersedesUnreproducedSummary);
-//   - any other finding: fixed by a --previous-run chain, or — once its run escalated, when runchain.Resolve refuses
-//     that chain — by a fresh run at a new head (the escalation reset, resetFinding), after which the escalated log
-//     still blocks until a granted --escalation override lifts it, a request a fixed finding takes afresh.
+//   - any other finding: fixed by a --previous-run chain or, once its run escalated and runchain.Resolve refuses that
+//     chain, by a fresh run at a new head (the escalation reset, resetFinding).
+//
+// An escalated run's log still blocks after its rows close, until every blocker it lists carries a granted override
+// whose request names that run (reviewstate.EscalationLiftedByOverrides); a closed (fixed or superseded) row takes
+// that request afresh (RequestOverride). --escalation itself is free text, so a request carrying one keeps its row's
+// own way out.
 func pendingWayOut(record Record) string {
-	grant := grantByAnother(record) + " "
+	out := grantByAnother(record) + " "
 	switch {
 	case IsRunClosure(record):
-		return grant + "Or, once the run moves on (an event other than an `fsm record` note), a fresh request is taken."
-	case strings.TrimSpace(record.OverrideEscalation) != "":
-		return grant + "This request asks to lift the escalation of " + record.OverrideEscalation +
-			", and only a granted --escalation override lifts it, whatever else closes the row."
+		return out + "The row stays pending; once the run moves on (an event other than an `fsm record` note), a fresh request is taken."
+	case record.FixedInRunID != "":
+		return out + "The finding is already fixed: this request asks to lift the hard stop of " + singleLine(record.OverrideEscalation) +
+			", and only a grant does that."
 	case strings.HasPrefix(record.Fingerprint, ImportedFingerprintPrefix):
-		return grant + "Or fix it and re-run its gate with --previous-run naming " + record.RunID + ", which works only " +
-			"where this clone holds that run: a fresh run never closes a row imported from a committed review log."
+		out += "Or fix it and re-run its gate with --previous-run naming " + record.RunID + ", which works only where this " +
+			"clone holds that run and it did not escalate: a fresh run never closes a row imported from a committed review log."
 	case IsFreshnessFingerprint(record.Fingerprint):
-		return grant + "Or re-run its gate with fresh mutation evidence (--mutation-report): a run that no longer raises it supersedes it."
+		out += "Or re-run its gate with fresh mutation evidence (--mutation-report): a run that no longer raises it supersedes it."
 	case strings.HasPrefix(record.Fingerprint, UnresolvedReviewBlockersPrefix):
-		return grant + "Or clear the blockers it summarises: a pr-ready run that no longer raises it supersedes it."
+		out += "Or clear the blockers it summarises: a pr-ready run that no longer raises it supersedes it."
+	default:
+		out += "Or fix the finding and re-run its gate with --previous-run <run-id>: a run that no longer raises it closes " +
+			"it as fixed. If that run ESCALATED, --previous-run is refused: commit the fix and run the gate fresh at a new " +
+			"commit (a new head), which closes it as fixed."
 	}
-	return grant + "Or fix the finding and re-run its gate with --previous-run <run-id>: a run that no longer raises it " +
-		"closes it as fixed. If that run ESCALATED, --previous-run is refused: commit the fix and run the gate fresh at a " +
-		"new commit (a new head), which closes it as fixed. The escalated run still blocks until its blockers carry an " +
-		"override requested with --escalation <run-id> and granted by someone else, and a fixed finding takes that " +
-		"request afresh, under the requester's own name."
+	if escalation := singleLine(record.OverrideEscalation); escalation != "" {
+		out += " This request names the escalation " + escalation + "; it lifts a run's hard stop only if that text is the run's ID."
+	}
+	return out + " An ESCALATED run keeps blocking until every blocker its log lists carries a granted override requested " +
+		"with --escalation <that run's ID>; a closed row takes that request afresh, filed by the agent under its own --by."
 }
 
 // grantByAnother names who may grant a requested override. It deliberately carries no ready-to-paste grant command:

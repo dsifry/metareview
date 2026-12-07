@@ -32,6 +32,9 @@ func TestOverrideHelpExplainsRequesterAndGranter(t *testing.T) {
 			"a new commit (a new head)",
 			"--escalation <run-id>",
 			"the refusal names",
+			`--by "<agent name>" --escalation <run-id>`,
+			"only the escalated run's ID lifts",
+			"never with a defaulted --by",
 			"self-served",
 			"§4.1", "§9.7",
 		} {

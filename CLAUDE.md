@@ -97,7 +97,7 @@ metareview override list [--pending]
 - **As the agent driving a run, request under your own name** (`--by "<agent name>"`). The default is the checkout's
   git `user.email`, often the human's, and a request filed in the human's name is one that human can never grant. A
   pending request can't be re-filed under any name; the refusal names its way out. Never grant, not even in a human's
-  name: a grant with no request is accepted but recorded as self-served (§9.7 of
+  name, and never with a defaulted `--by`: a grant with no request is accepted but recorded as self-served (§9.7 of
   `docs/specs/2026-08-31-pins-and-bug-class.md`). See USAGE.md, "Who requests, who grants", or `metareview override --help`.
 - `--by` (or the local git identity it defaults to) is **audit metadata, not authentication**: it records
   who claims to have acted. A local CLI cannot verify an identity, so the separation of requesting from
