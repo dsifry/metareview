@@ -447,6 +447,9 @@ func TestRestoreRemovesNothingWhenTheDanglingEndHadNoParent(t *testing.T) {
 	if got := read(t, target); got != "another writer" {
 		t.Fatalf("got %q", got)
 	}
+	if got, err := os.Readlink(link); err != nil || got != target {
+		t.Fatalf("the link must be kept: %q %v", got, err)
+	}
 }
 
 // Codex review: relink staged its link at a fixed name and removed whatever was there first. It stages in a
